@@ -8913,11 +8913,39 @@ Check console (F12) for details.`);
 
           const gridCols = 'minmax(0, 1fr) 3.25rem 5.25rem 3.5rem';
 
+          // Refresh positions, then watchlist (one after the other to keep API bursts small)
+          const refreshingBoard = loadingPrices || loadingWatchlistPrices;
+          const refreshBoardPrices = async () => {
+            if (refreshingBoard) return;
+            if (displayPositions.length > 0) await fetchAllPrices();
+            if (displayWatchlist.length > 0) await fetchWatchlistPrices();
+          };
+
           return (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-lg font-semibold text-slate-800 dark:text-slate-100">Market Board</h2>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">Positions + watchlist · 24h change · <span className="italic">👁 watchlist only</span></span>
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-lg font-semibold text-slate-800 dark:text-slate-100">Market Board</h2>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Positions + watchlist · 24h change · <span className="italic">👁 watchlist only</span>
+                    {lastPriceUpdate && <> · updated {lastPriceUpdate.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}</>}
+                  </p>
+                </div>
+                <button
+                  onClick={refreshBoardPrices}
+                  disabled={refreshingBoard || (displayPositions.length === 0 && displayWatchlist.length === 0)}
+                  className="flex-shrink-0 flex items-center gap-2 px-3 py-1.5 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                  title="Refresh prices for positions and watchlist items"
+                >
+                  {refreshingBoard ? (
+                    <>
+                      <span className="animate-spin w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full"></span>
+                      {loadingPrices ? 'Positions…' : 'Watchlist…'}
+                    </>
+                  ) : (
+                    <>🔄 Refresh prices</>
+                  )}
+                </button>
               </div>
 
               {categories.length === 0 ? (
