@@ -1018,6 +1018,20 @@ Your cloud data now matches localStorage exactly.`;
   
   // Custom tooltip ref for Top Performers/Underperformers (using ref to avoid re-renders)
   const customTooltipRef = React.useRef(null);
+
+  // Market Board hover tooltip (ref-based so hovering doesn't re-render the app)
+  const boardTooltipRef = React.useRef(null);
+  React.useEffect(() => {
+    const hide = () => { if (boardTooltipRef.current) boardTooltipRef.current.style.display = 'none'; };
+    // Phones have no hover: a tap on a row shows the tooltip, a tap anywhere else hides it
+    const hideOnOutsideTap = (e) => { if (!(e.target && e.target.closest && e.target.closest('[data-board-row]'))) hide(); };
+    window.addEventListener('scroll', hide, { passive: true });
+    document.addEventListener('pointerdown', hideOnOutsideTap);
+    return () => {
+      window.removeEventListener('scroll', hide);
+      document.removeEventListener('pointerdown', hideOnOutsideTap);
+    };
+  }, []);
   
   // Tooltip helper functions (update DOM directly, no re-renders)
   const showTooltip = (content, x, y) => {
@@ -8868,7 +8882,8 @@ Check console (F12) for details.`);
 
           const ownedSymbols = new Set(displayPositions.filter(hasSymbol).map(p => p.symbol));
 
-          // Build rows: positions first, then watchlist items (one row per symbol per category)
+          // Build rows: positions first, then watchlist items (one row per symbol per category).
+          // Several positions with the same symbol are combined into one row (summed value and gain/loss).
           const groups = {};
           const addRow = (category, row) => {
             const cat = category || 'Other';
@@ -8876,18 +8891,37 @@ Check console (F12) for details.`);
             const dup = hasSymbol(row)
               ? groups[cat].find(r => r.symbol === row.symbol)
               : null;
-            if (!dup) groups[cat].push(row);
+            if (!dup) {
+              groups[cat].push(row);
+            } else if (!dup.watchOnly && row.isPosition) {
+              dup.positionCount += 1;
+              dup.valueNative += row.valueNative;
+              dup.valuePLN += row.valuePLN;
+              dup.costPLN += row.costPLN;
+              dup.tags = [...new Set([...dup.tags, ...row.tags])];
+            }
           };
 
           displayPositions.forEach(pos => {
             const info = displayPriceData[pos.symbol];
+            const isPLN = isPlnItem(pos);
+            const fx = isPLN ? 1 : usdToPlnRate;
+            const qty = Number(pos.quantity) || 0;
+            const price = Number(pos.currentPrice) || 0;
+            const avg = Number(pos.avgPrice) || 0;
             addRow(pos.type, {
               key: `p-${pos.id}`,
               name: pos.name || pos.symbol,
               symbol: hasSymbol(pos) ? pos.symbol : '',
               price: pos.currentPrice,
-              isPLN: isPlnItem(pos),
+              isPLN,
               watchOnly: false,
+              isPosition: true,
+              tags: pos.tags || [],
+              positionCount: 1,
+              valueNative: qty * price,
+              valuePLN: qty * price * fx,
+              costPLN: qty * avg * fx,
               change24h: info && typeof info.change24h === 'number' ? info.change24h : null
             });
           });
@@ -8901,9 +8935,77 @@ Check console (F12) for details.`);
               price: info && info.currentPrice != null ? info.currentPrice : item.currentPrice,
               isPLN: isPlnItem(item),
               watchOnly: !ownedSymbols.has(item.symbol),
+              isPosition: false,
+              tags: item.tags || [],
               change24h: info && typeof info.change24h === 'number' ? info.change24h : null
             });
           });
+
+          // ---------- Hover tooltip ----------
+          const esc = (v) => String(v ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+          const fmt2 = (n) => Number(n).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          const fmtPrice = (row) => (row.price != null && !isNaN(row.price))
+            ? (row.isPLN ? `${fmt2(row.price)} PLN` : `$${fmt2(row.price)}`)
+            : '–';
+          const signColor = (n) => n > 0 ? '#4ade80' : n < 0 ? '#f87171' : '#94a3b8';
+          const signed = (n, text) => `${n > 0 ? '+' : ''}${text}`;
+
+          const tooltipHtml = (row) => {
+            const line = (label, value, color) =>
+              `<div style="display:flex;justify-content:space-between;gap:16px;"><span style="color:#94a3b8;">${label}</span><span style="font-variant-numeric:tabular-nums;font-weight:600;${color ? `color:${color};` : ''}">${value}</span></div>`;
+            const tags = row.tags && row.tags.length
+              ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 2px;">${row.tags.map(t => `<span style="padding:1px 7px;border-radius:9999px;background:rgba(59,130,246,.25);color:#bfdbfe;font-size:10px;font-weight:600;">${esc(t)}</span>`).join('')}</div>`
+              : `<div style="color:#64748b;font-size:10px;margin:4px 0 2px;">No tags</div>`;
+            const change = row.change24h == null
+              ? line('24h change', '–')
+              : line('24h change', signed(row.change24h, `${row.change24h.toFixed(2)}%`), signColor(row.change24h));
+
+            let holding;
+            if (row.isPosition) {
+              const gain = row.valuePLN - row.costPLN;
+              const gainPct = row.costPLN > 0 ? (gain / row.costPLN) * 100 : null;
+              const valueText = row.isPLN
+                ? `${fmt2(row.valuePLN)} PLN`
+                : `${fmt2(row.valuePLN)} PLN <span style="color:#94a3b8;font-weight:400;">($${fmt2(row.valueNative)})</span>`;
+              holding =
+                line('Value', valueText) +
+                line('Total gain/loss',
+                  `${signed(gain, `${fmt2(gain)} PLN`)}${gainPct === null ? '' : ` (${signed(gainPct, `${gainPct.toFixed(2)}%`)})`}`,
+                  signColor(gain)) +
+                (row.positionCount > 1 ? `<div style="color:#64748b;font-size:10px;margin-top:4px;">Combined from ${row.positionCount} positions</div>` : '');
+            } else {
+              holding = `<div style="color:#94a3b8;font-style:italic;margin-top:2px;">👁 Watchlist only · not held</div>`;
+            }
+
+            return `
+              <div style="font-weight:700;font-size:13px;color:#f8fafc;white-space:normal;">${esc(row.name)}</div>
+              <div style="color:#94a3b8;font-size:11px;">${esc(row.symbol || 'No symbol')}</div>
+              ${tags}
+              <div style="border-top:1px solid rgba(148,163,184,.25);margin:6px 0;"></div>
+              <div style="display:grid;gap:3px;">
+                ${line('Price', fmtPrice(row))}
+                ${change}
+                ${holding}
+              </div>`;
+          };
+
+          const showBoardTooltip = (row, el) => {
+            const tip = boardTooltipRef.current;
+            if (!tip || !el) return;
+            tip.innerHTML = tooltipHtml(row);
+            tip.style.left = '0px'; // measure at full width before positioning
+            tip.style.top = '0px';
+            tip.style.display = 'block';
+            const r = el.getBoundingClientRect();
+            const w = tip.offsetWidth, h = tip.offsetHeight, m = 8;
+            const left = Math.min(Math.max(m, r.left + r.width / 2 - w / 2), window.innerWidth - w - m);
+            const top = r.top - h - m >= m ? r.top - h - m : Math.min(r.bottom + m, window.innerHeight - h - m);
+            tip.style.left = `${left}px`;
+            tip.style.top = `${top}px`;
+          };
+          const hideBoardTooltip = () => {
+            if (boardTooltipRef.current) boardTooltipRef.current.style.display = 'none';
+          };
 
           // Order categories like the rest of the app; unknown ones go last
           const categories = Object.keys(groups).sort((a, b) => {
@@ -8986,17 +9088,20 @@ Check console (F12) for details.`);
                           {rows.map(row => (
                             <div
                               key={row.key}
-                              className={`grid items-center gap-x-1.5 px-1.5 py-0.5 rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors border-l-2 ${row.watchOnly ? 'border-dashed border-slate-300 dark:border-slate-500 bg-slate-100/60 dark:bg-slate-700/30' : 'border-transparent'}`}
+                              data-board-row
+                              onPointerEnter={(e) => { if (e.pointerType === 'mouse') showBoardTooltip(row, e.currentTarget); }}
+                              onPointerLeave={(e) => { if (e.pointerType === 'mouse') hideBoardTooltip(); }}
+                              onClick={(e) => showBoardTooltip(row, e.currentTarget)}
+                              className={`grid items-center gap-x-1.5 px-1.5 py-0.5 rounded cursor-default hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors border-l-2 ${row.watchOnly ? 'border-dashed border-slate-300 dark:border-slate-500 bg-slate-100/60 dark:bg-slate-700/30' : 'border-transparent'}`}
                               style={{ gridTemplateColumns: gridCols }}
                             >
                               <span
                                 className={`text-[11px] truncate ${row.watchOnly ? 'italic text-slate-500 dark:text-slate-400' : 'font-medium text-slate-800 dark:text-slate-200'}`}
-                                title={row.watchOnly ? `${row.name} (watchlist only)` : row.name}
                               >
                                 {row.watchOnly && <span className="not-italic mr-1 text-[9px]">👁</span>}
                                 {row.name}
                               </span>
-                              <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate" title={row.symbol}>
+                              <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
                                 {row.symbol || '–'}
                               </span>
                               <span className="text-[11px] text-slate-900 dark:text-slate-50 text-right whitespace-nowrap tabular-nums">
@@ -9027,6 +9132,29 @@ Check console (F12) for details.`);
                   })}
                 </div>
               )}
+
+              {/* Hover tooltip (filled and positioned by showBoardTooltip) */}
+              <div
+                ref={boardTooltipRef}
+                role="tooltip"
+                style={{
+                  position: 'fixed',
+                  display: 'none',
+                  zIndex: 9999,
+                  pointerEvents: 'none',
+                  margin: 0, // the panel's space-y-4 would otherwise push it down by 16px
+                  minWidth: '210px',
+                  maxWidth: '280px',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  background: 'rgba(15, 23, 42, 0.96)',
+                  border: '1px solid rgba(148, 163, 184, 0.25)',
+                  boxShadow: '0 10px 25px rgba(0, 0, 0, 0.35)',
+                  color: '#e2e8f0',
+                  fontSize: '12px',
+                  lineHeight: '1.45'
+                }}
+              ></div>
             </div>
           );
         })()}
