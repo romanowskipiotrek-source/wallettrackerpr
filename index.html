@@ -8831,6 +8831,8 @@ Check console (F12) for details.`);
               const isPlnItem = (it) => it.currency === 'PLN' || (it.symbol && it.symbol.includes('.PL'));
               const hasSymbol = (it) => it.symbol && it.symbol !== '-';
 
+              const ownedSymbols = new Set(displayPositions.filter(hasSymbol).map(p => p.symbol));
+
               // Build rows: positions first, then watchlist items (one row per symbol per category)
               const groups = {};
               const addRow = (category, row) => {
@@ -8850,6 +8852,7 @@ Check console (F12) for details.`);
                   symbol: hasSymbol(pos) ? pos.symbol : '',
                   price: pos.currentPrice,
                   isPLN: isPlnItem(pos),
+                  watchOnly: false,
                   change24h: info && typeof info.change24h === 'number' ? info.change24h : null
                 });
               });
@@ -8862,6 +8865,7 @@ Check console (F12) for details.`);
                   symbol: hasSymbol(item) ? item.symbol : '',
                   price: info && info.currentPrice != null ? info.currentPrice : item.currentPrice,
                   isPLN: isPlnItem(item),
+                  watchOnly: !ownedSymbols.has(item.symbol),
                   change24h: info && typeof info.change24h === 'number' ? info.change24h : null
                 });
               });
@@ -8872,13 +8876,13 @@ Check console (F12) for details.`);
                 return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
               });
 
-              const gridCols = 'minmax(0, 1fr) 4.25rem 5.5rem 3.75rem';
+              const gridCols = 'minmax(0, 1fr) 3.25rem 5.25rem 3.5rem';
 
               return (
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
                     <h2 className="text-lg font-semibold text-slate-800 dark:text-slate-100">Market Board</h2>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">Positions + watchlist · 24h change</span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">Positions + watchlist · 24h change · <span className="italic">👁 watchlist only</span></span>
                   </div>
 
                   {categories.length === 0 ? (
@@ -8905,7 +8909,7 @@ Check console (F12) for details.`);
 
                             {/* Column labels */}
                             <div
-                              className="grid gap-x-2 px-3 py-1 text-[9px] uppercase tracking-wide text-slate-400 dark:text-slate-500"
+                              className="grid gap-x-1.5 px-3 py-1 text-[9px] uppercase tracking-wide text-slate-400 dark:text-slate-500"
                               style={{ gridTemplateColumns: gridCols }}
                             >
                               <span>Name</span>
@@ -8919,10 +8923,14 @@ Check console (F12) for details.`);
                               {rows.map(row => (
                                 <div
                                   key={row.key}
-                                  className="grid items-center gap-x-2 px-1.5 py-0.5 rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+                                  className={`grid items-center gap-x-1.5 px-1.5 py-0.5 rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors border-l-2 ${row.watchOnly ? 'border-dashed border-slate-300 dark:border-slate-500 bg-slate-100/60 dark:bg-slate-700/30' : 'border-transparent'}`}
                                   style={{ gridTemplateColumns: gridCols }}
                                 >
-                                  <span className="text-[11px] font-medium text-slate-800 dark:text-slate-200 truncate" title={row.name}>
+                                  <span
+                                    className={`text-[11px] truncate ${row.watchOnly ? 'italic text-slate-500 dark:text-slate-400' : 'font-medium text-slate-800 dark:text-slate-200'}`}
+                                    title={row.watchOnly ? `${row.name} (watchlist only)` : row.name}
+                                  >
+                                    {row.watchOnly && <span className="not-italic mr-1 text-[9px]">👁</span>}
                                     {row.name}
                                   </span>
                                   <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate" title={row.symbol}>
