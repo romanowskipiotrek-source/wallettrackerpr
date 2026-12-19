@@ -9,26 +9,12 @@
   <meta name="description" content="Professional portfolio tracking with multi-currency support, real-time prices, AI analysis, and advanced metrics for stocks, crypto, and precious metals.">
   <meta name="theme-color" content="#3b82f6">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%233b82f6'/><path d='M30 70V50a5 5 0 00-5-5h-5a5 5 0 00-5 5v20a5 5 0 005 5h5a5 5 0 005-5zm0 0V30a5 5 0 015-5h5a5 5 0 015 5v40m-15 0a5 5 0 005 5h5a5 5 0 005-5m0 0V20a5 5 0 015-5h5a5 5 0 015 5v50a5 5 0 01-5 5h-5a5 5 0 01-5-5z' fill='white' stroke='white' stroke-width='3'/></svg>">
-  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  <script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="https://cdn.tailwindcss.com"></script>
   <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          // Ensure proper mobile spacing
-          spacing: {
-            'safe-top': 'env(safe-area-inset-top)',
-            'safe-bottom': 'env(safe-area-inset-bottom)',
-          }
-        }
+    try {
+      if ((localStorage.getItem('portfolio_theme') || 'dark') === 'dark') {
+        document.documentElement.classList.add('dark');
       }
-    }
+    } catch (e) {}
   </script>
   <style>
     body { 
@@ -94,10 +80,66 @@
         font-size: 16px !important;
       }
     }
+
+    /* ===== Initial page loader (shown until React mounts and replaces #root content) ===== */
+    #app-loader {
+      position: fixed; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 20px;
+      background: #e7eaef; color: #334155; z-index: 99999;
+    }
+    html.dark #app-loader { background: #0a0e1a; color: #cbd5e1; }
+    #app-loader .loader-ring {
+      width: 56px; height: 56px; border-radius: 50%;
+      border: 4px solid rgba(59, 130, 246, 0.2);
+      border-top-color: #3b82f6; border-right-color: #6366f1;
+      animation: loader-spin 0.9s linear infinite;
+    }
+    #app-loader .loader-title { font-size: 18px; font-weight: 600; letter-spacing: 0.02em; }
+    #app-loader .loader-sub { font-size: 12px; opacity: 0.7; margin-top: -12px; }
+    #app-loader .loader-bars { display: flex; gap: 5px; align-items: flex-end; height: 22px; }
+    #app-loader .loader-bars span {
+      width: 6px; background: #3b82f6; border-radius: 2px; height: 8px;
+      animation: loader-bar 1s ease-in-out infinite;
+    }
+    #app-loader .loader-bars span:nth-child(2) { animation-delay: 0.15s; background: #6366f1; }
+    #app-loader .loader-bars span:nth-child(3) { animation-delay: 0.3s; }
+    #app-loader .loader-bars span:nth-child(4) { animation-delay: 0.45s; background: #6366f1; }
+    @keyframes loader-spin { to { transform: rotate(360deg); } }
+    @keyframes loader-bar { 0%, 100% { height: 8px; opacity: 0.5; } 50% { height: 22px; opacity: 1; } }
   </style>
 </head>
 <body>
-  <div id="root"></div>
+  <div id="root">
+    <div id="app-loader" role="status" aria-live="polite">
+      <div class="loader-ring"></div>
+      <div class="loader-title">Portfolio Manager</div>
+      <div class="loader-sub">Loading your portfolio…</div>
+      <div class="loader-bars"><span></span><span></span><span></span><span></span></div>
+    </div>
+  </div>
+  <!-- Libraries load here (after the loader) so the loader can paint first -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          // Ensure proper mobile spacing
+          spacing: {
+            'safe-top': 'env(safe-area-inset-top)',
+            'safe-bottom': 'env(safe-area-inset-bottom)',
+          }
+        }
+      }
+    }
+  </script>
+
   
   <script type="text/babel" data-presets="env,react">
     const { useState, useEffect, useMemo } = React;
@@ -249,6 +291,7 @@
       const availableTags = [
         'IKE',
         'IKZE',
+        'OKI',
         'SPOT'
       ];
 
@@ -5272,15 +5315,25 @@ Remember: You have full access to real-time market data through functions - use 
           const isPLN = pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'));
           const valuePLN = isPLN ? valueNative : (valueNative * usdToPlnRate);
           
+          // Value 24h ago (positions without 24h data are treated as unchanged)
+          const change24h = displayPriceData[pos.symbol]?.change24h;
+          const prevValuePLN = (typeof change24h === 'number' && change24h > -100)
+            ? valuePLN / (1 + change24h / 100)
+            : valuePLN;
+
           const existing = acc.find(a => a.name === pos.type);
           if (existing) {
             existing.value += valuePLN;
+            existing.prevValue += prevValuePLN;
           } else {
-            acc.push({ name: pos.type, value: valuePLN });
+            acc.push({ name: pos.type, value: valuePLN, prevValue: prevValuePLN });
           }
           return acc;
-        }, []);
-      }, [displayPositions, usdToPlnRate]);
+        }, []).map(a => ({
+          ...a,
+          change24h: a.prevValue > 0 ? ((a.value - a.prevValue) / a.prevValue) * 100 : 0
+        }));
+      }, [displayPositions, displayPriceData, usdToPlnRate]);
 
       // Precious Metals sub-type allocation
       const preciousMetalsAllocation = React.useMemo(() => {
@@ -5294,15 +5347,26 @@ Remember: You have full access to real-time market data through functions - use 
             const isPLN = pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'));
             const valuePLN = isPLN ? valueNative : (valueNative * usdToPlnRate);
             
+            // Value 24h ago (positions without 24h data are treated as unchanged)
+            const change24h = displayPriceData[pos.symbol]?.change24h;
+            const prevValuePLN = (typeof change24h === 'number' && change24h > -100)
+              ? valuePLN / (1 + change24h / 100)
+              : valuePLN;
+
             const existing = acc.find(a => a.name === pos.subType);
             if (existing) {
               existing.value += valuePLN;
+              existing.prevValue += prevValuePLN;
             } else {
-              acc.push({ name: pos.subType, value: valuePLN });
+              acc.push({ name: pos.subType, value: valuePLN, prevValue: prevValuePLN });
             }
             return acc;
-          }, []);
-      }, [displayPositions, usdToPlnRate]);
+          }, [])
+          .map(a => ({
+            ...a,
+            change24h: a.prevValue > 0 ? ((a.value - a.prevValue) / a.prevValue) * 100 : 0
+          }));
+      }, [displayPositions, displayPriceData, usdToPlnRate]);
 
       // IKE/IKZE asset allocation
       const ikeIkzeAllocation = React.useMemo(() => {
@@ -7148,14 +7212,14 @@ Check console (F12) for details.`);
                         <span className="text-[10px] text-slate-500 dark:text-slate-400">💡 Click to view positions</span>
                       </div>
                       <div className="grid grid-cols-5 gap-2" style={{ height: '220px' }}>
-                        {/* Pie Chart - 3/5 of space */}
-                        <div className="col-span-3 flex items-center justify-center">
+                        {/* Pie Chart - 2/5 of space */}
+                        <div className="col-span-2 flex items-center justify-center">
                           <div style={{ maxWidth: '200px', maxHeight: '200px', width: '100%', height: '100%' }}>
                             <canvas ref={cockpitAssetPieRef}></canvas>
                           </div>
                         </div>
-                        {/* Custom Legend - Ultra Compact - 2/5 of space */}
-                        <div className="col-span-2 space-y-0.5 flex flex-col justify-center">
+                        {/* Custom Legend - fixed columns: name | value | share | 24h change - 3/5 of space */}
+                        <div className="col-span-3 space-y-0.5 flex flex-col justify-center">
                           {assetAllocation.map((asset) => {
                             const percentage = (asset.value / metrics.totalValue) * 100;
                             const displayValue = asset.value >= 1000 
@@ -7165,26 +7229,35 @@ Check console (F12) for details.`);
                               <div 
                                 key={asset.name}
                                 onClick={() => setSelectedAssetType(asset.name)}
-                                className="flex items-center justify-between px-1.5 py-0.5 bg-white dark:bg-slate-700 rounded cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors group"
+                                className="grid items-center gap-x-1 px-1.5 py-0.5 bg-white dark:bg-slate-700 rounded cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors group"
+                                style={{ gridTemplateColumns: 'minmax(0, 1fr) 2.25rem 2.75rem 3.5rem' }}
                                 title={`Click to see all ${asset.name} positions`}
                               >
-                                <div className="flex items-center gap-1 flex-1 min-w-0">
-                                  <div 
-                                    className="w-2.5 h-2.5 rounded-full flex-shrink-0 group-hover:scale-110 transition-transform" 
+                                {/* Column 1: name (flexible, truncates) */}
+                                <div className="flex items-center gap-1 min-w-0">
+                                  <div
+                                    className="w-2.5 h-2.5 rounded-full flex-shrink-0 group-hover:scale-110 transition-transform"
                                     style={{ backgroundColor: COLORS[asset.name] || '#64748b' }}
                                   ></div>
                                   <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300 truncate">
                                     {asset.name}
                                   </span>
                                 </div>
-                                <div className="text-right flex-shrink-0 ml-1">
-                                  <span className="text-[11px] font-bold text-slate-900 dark:text-slate-50">
-                                    {displayValue}
-                                  </span>
-                                  <span className="text-[10px] text-slate-500 dark:text-slate-400 ml-0.5">
-                                    ({percentage.toFixed(1)}%)
-                                  </span>
-                                </div>
+                                {/* Column 2: value */}
+                                <span className="text-[11px] font-bold text-slate-900 dark:text-slate-50 text-right whitespace-nowrap tabular-nums">
+                                  {displayValue}
+                                </span>
+                                {/* Column 3: share of portfolio */}
+                                <span className="text-[10px] text-slate-500 dark:text-slate-400 text-right whitespace-nowrap tabular-nums">
+                                  {percentage.toFixed(1)}%
+                                </span>
+                                {/* Column 4: 24h change */}
+                                <span
+                                  className={`text-[10px] font-semibold text-right whitespace-nowrap tabular-nums ${asset.change24h > 0 ? 'text-green-600 dark:text-green-400' : asset.change24h < 0 ? 'text-red-600 dark:text-red-400' : 'text-slate-400 dark:text-slate-500'}`}
+                                  title="Change in last 24 hours"
+                                >
+                                  {asset.change24h > 0 ? '▲' : asset.change24h < 0 ? '▼' : ''}{asset.change24h > 0 ? '+' : ''}{asset.change24h.toFixed(2)}%
+                                </span>
                               </div>
                             );
                           })}
@@ -7201,14 +7274,14 @@ Check console (F12) for details.`);
                         <span className="text-[10px] text-slate-500 dark:text-slate-400">💡 Click to view positions</span>
                       </div>
                       <div className="grid grid-cols-5 gap-2" style={{ height: '220px' }}>
-                        {/* Pie Chart - 3/5 of space */}
-                        <div className="col-span-3 flex items-center justify-center">
+                        {/* Pie Chart - 2/5 of space */}
+                        <div className="col-span-2 flex items-center justify-center">
                           <div style={{ maxWidth: '200px', maxHeight: '200px', width: '100%', height: '100%' }}>
                             <canvas ref={cockpitPmPieRef}></canvas>
                           </div>
                         </div>
-                        {/* Custom Legend - Ultra Compact - 2/5 of space */}
-                        <div className="col-span-2 space-y-0.5 flex flex-col justify-center">
+                        {/* Custom Legend - fixed columns: name | value | share | 24h change - 3/5 of space */}
+                        <div className="col-span-3 space-y-0.5 flex flex-col justify-center">
                           {preciousMetalsAllocation.map((metal) => {
                             const totalPM = preciousMetalsAllocation.reduce((sum, m) => sum + m.value, 0);
                             const percentage = (metal.value / totalPM) * 100;
@@ -7219,26 +7292,35 @@ Check console (F12) for details.`);
                               <div 
                                 key={metal.name}
                                 onClick={() => setSelectedMetalType(metal.name)}
-                                className="flex items-center justify-between px-1.5 py-0.5 bg-white dark:bg-slate-700 rounded cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors group"
+                                className="grid items-center gap-x-1 px-1.5 py-0.5 bg-white dark:bg-slate-700 rounded cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors group"
+                                style={{ gridTemplateColumns: 'minmax(0, 1fr) 2.25rem 2.75rem 3.5rem' }}
                                 title={`Click to see all ${metal.name} positions`}
                               >
-                                <div className="flex items-center gap-1 flex-1 min-w-0">
-                                  <div 
-                                    className="w-2.5 h-2.5 rounded-full flex-shrink-0 group-hover:scale-110 transition-transform" 
+                                {/* Column 1: name (flexible, truncates) */}
+                                <div className="flex items-center gap-1 min-w-0">
+                                  <div
+                                    className="w-2.5 h-2.5 rounded-full flex-shrink-0 group-hover:scale-110 transition-transform"
                                     style={{ backgroundColor: PRECIOUS_METALS_COLORS[metal.name] || '#f59e0b' }}
                                   ></div>
                                   <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300 truncate">
                                     {metal.name}
                                   </span>
                                 </div>
-                                <div className="text-right flex-shrink-0 ml-1">
-                                  <span className="text-[11px] font-bold text-slate-900 dark:text-slate-50">
-                                    {displayValue}
-                                  </span>
-                                  <span className="text-[10px] text-slate-500 dark:text-slate-400 ml-0.5">
-                                    ({percentage.toFixed(1)}%)
-                                  </span>
-                                </div>
+                                {/* Column 2: value */}
+                                <span className="text-[11px] font-bold text-slate-900 dark:text-slate-50 text-right whitespace-nowrap tabular-nums">
+                                  {displayValue}
+                                </span>
+                                {/* Column 3: share of precious metals */}
+                                <span className="text-[10px] text-slate-500 dark:text-slate-400 text-right whitespace-nowrap tabular-nums">
+                                  {percentage.toFixed(1)}%
+                                </span>
+                                {/* Column 4: 24h change */}
+                                <span
+                                  className={`text-[10px] font-semibold text-right whitespace-nowrap tabular-nums ${metal.change24h > 0 ? 'text-green-600 dark:text-green-400' : metal.change24h < 0 ? 'text-red-600 dark:text-red-400' : 'text-slate-400 dark:text-slate-500'}`}
+                                  title="Change in last 24 hours"
+                                >
+                                  {metal.change24h > 0 ? '▲' : metal.change24h < 0 ? '▼' : ''}{metal.change24h > 0 ? '+' : ''}{metal.change24h.toFixed(2)}%
+                                </span>
                               </div>
                             );
                           })}
@@ -7407,6 +7489,23 @@ Check console (F12) for details.`);
                         valueNative: pos.quantity * pos.currentPrice,
                         isPLN: pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'))
                       }))
+                      // Group positions with the same symbol into one row with aggregated value
+                      .reduce((acc, pos) => {
+                        const key = pos.symbol && pos.symbol !== '-' ? pos.symbol : `id-${pos.id}`;
+                        const existing = acc.find(p => p._groupKey === key);
+                        if (existing) {
+                          const totalQty = (Number(existing.quantity) || 0) + (Number(pos.quantity) || 0);
+                          existing.avgPrice = totalQty
+                            ? ((Number(existing.avgPrice) || 0) * (Number(existing.quantity) || 0) + (Number(pos.avgPrice) || 0) * (Number(pos.quantity) || 0)) / totalQty
+                            : existing.avgPrice;
+                          existing.quantity = totalQty;
+                          existing.valueNative += pos.valueNative;
+                          existing.tags = [...new Set([...(existing.tags || []), ...(pos.tags || [])])];
+                        } else {
+                          acc.push({ ...pos, _groupKey: key });
+                        }
+                        return acc;
+                      }, [])
                       .sort((a, b) => b.change24h - a.change24h)
                       .slice(0, 5);
 
@@ -7494,6 +7593,11 @@ Check console (F12) for details.`);
                                     <div className={`text-sm font-bold ${pos.change24h >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
                                       {pos.change24h >= 0 ? '+' : ''}{pos.change24h.toFixed(2)}%
                                     </div>
+                                    {pos.currentPrice != null && (
+                                      <div className="text-xs text-slate-500 dark:text-slate-400">
+                                        {pos.isPLN ? `${Number(pos.currentPrice).toFixed(2)} PLN` : `$${Number(pos.currentPrice).toFixed(2)}`}
+                                      </div>
+                                    )}
                                   </div>
                                   <span className="text-green-500">▲</span>
                                 </div>
@@ -7518,6 +7622,23 @@ Check console (F12) for details.`);
                         valueNative: pos.quantity * pos.currentPrice,
                         isPLN: pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'))
                       }))
+                      // Group positions with the same symbol into one row with aggregated value
+                      .reduce((acc, pos) => {
+                        const key = pos.symbol && pos.symbol !== '-' ? pos.symbol : `id-${pos.id}`;
+                        const existing = acc.find(p => p._groupKey === key);
+                        if (existing) {
+                          const totalQty = (Number(existing.quantity) || 0) + (Number(pos.quantity) || 0);
+                          existing.avgPrice = totalQty
+                            ? ((Number(existing.avgPrice) || 0) * (Number(existing.quantity) || 0) + (Number(pos.avgPrice) || 0) * (Number(pos.quantity) || 0)) / totalQty
+                            : existing.avgPrice;
+                          existing.quantity = totalQty;
+                          existing.valueNative += pos.valueNative;
+                          existing.tags = [...new Set([...(existing.tags || []), ...(pos.tags || [])])];
+                        } else {
+                          acc.push({ ...pos, _groupKey: key });
+                        }
+                        return acc;
+                      }, [])
                       .sort((a, b) => a.change24h - b.change24h)
                       .slice(0, 5);
 
@@ -7605,6 +7726,11 @@ Check console (F12) for details.`);
                                     <div className={`text-sm font-bold ${pos.change24h >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
                                       {pos.change24h >= 0 ? '+' : ''}{pos.change24h.toFixed(2)}%
                                     </div>
+                                    {pos.currentPrice != null && (
+                                      <div className="text-xs text-slate-500 dark:text-slate-400">
+                                        {pos.isPLN ? `${Number(pos.currentPrice).toFixed(2)} PLN` : `$${Number(pos.currentPrice).toFixed(2)}`}
+                                      </div>
+                                    )}
                                   </div>
                                   <span className="text-red-500">▼</span>
                                 </div>
@@ -7629,6 +7755,8 @@ Check console (F12) for details.`);
                         absChange: Math.abs(displayWatchlistPriceData[item.symbol].change24h),
                         currentPrice: displayWatchlistPriceData[item.symbol].currentPrice
                       }))
+                      // One row per symbol
+                      .filter((item, idx, arr) => !item.symbol || item.symbol === '-' || arr.findIndex(i => i.symbol === item.symbol) === idx)
                       .sort((a, b) => b.absChange - a.absChange)
                       .slice(0, 5);
 
@@ -7729,6 +7857,13 @@ Check console (F12) for details.`);
                                       <div className={`text-sm font-bold ${item.change24h >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
                                         {item.change24h >= 0 ? '+' : ''}{item.change24h.toFixed(2)}%
                                       </div>
+                                      {item.currentPrice != null && (
+                                        <div className="text-xs text-slate-500 dark:text-slate-400">
+                                          {(item.currency === 'PLN' || (item.symbol && item.symbol.includes('.PL')))
+                                            ? `${Number(item.currentPrice).toFixed(2)} PLN`
+                                            : `$${Number(item.currentPrice).toFixed(2)}`}
+                                        </div>
+                                      )}
                                     </div>
                                     <span className={item.change24h >= 0 ? 'text-green-500' : 'text-red-500'}>
                                       {item.change24h >= 0 ? '▲' : '▼'}
