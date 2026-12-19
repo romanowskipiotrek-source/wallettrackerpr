@@ -6973,7 +6973,7 @@ Check console (F12) for details.`);
             <div className="max-w-7xl mx-auto">
               {/* Desktop Tabs - Hidden on mobile */}
               <div className="hidden md:flex gap-2 px-4 sm:px-6">
-                {['cockpit', 'dashboard', 'positions', 'watchlist', 'dividends', 'earnings', 'calendar', 'tracker', 'accounts', 'settings'].map(tab => (
+                {['cockpit', 'dashboard', 'market', 'positions', 'watchlist', 'dividends', 'earnings', 'calendar', 'tracker', 'accounts', 'settings'].map(tab => (
                   <button
                     key={tab}
                     onClick={() => setActiveTab(tab)}
@@ -6983,7 +6983,7 @@ Check console (F12) for details.`);
                         : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                     }`}
                   >
-                    {tab === 'tracker' ? 'Value Tracker' : tab === 'accounts' ? 'My Accounts' : tab}
+                    {tab === 'tracker' ? 'Value Tracker' : tab === 'accounts' ? 'My Accounts' : tab === 'market' ? 'Market Board' : tab}
                   </button>
                 ))}
               </div>
@@ -6994,6 +6994,7 @@ Check console (F12) for details.`);
                   {[
                     { id: 'cockpit', icon: '🎯', label: 'Cockpit' },
                     { id: 'dashboard', icon: '📊', label: 'Dashboard' },
+                    { id: 'market', icon: '🧭', label: 'Market' },
                     { id: 'positions', icon: '💼', label: 'Positions' },
                     { id: 'watchlist', icon: '👁️', label: 'Watchlist' },
                     { id: 'dividends', icon: '💰', label: 'Dividends' },
@@ -7211,15 +7212,15 @@ Check console (F12) for details.`);
                         <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Asset Allocation</h3>
                         <span className="text-[10px] text-slate-500 dark:text-slate-400">💡 Click to view positions</span>
                       </div>
-                      <div className="grid grid-cols-5 gap-2" style={{ height: '220px' }}>
+                      <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 sm:gap-2 sm:h-[220px]">
                         {/* Pie Chart - 2/5 of space */}
-                        <div className="col-span-2 flex items-center justify-center">
-                          <div style={{ maxWidth: '200px', maxHeight: '200px', width: '100%', height: '100%' }}>
+                        <div className="sm:col-span-2 flex items-center justify-center">
+                          <div className="w-44 h-44 sm:w-full sm:h-full sm:max-w-[200px] sm:max-h-[200px]">
                             <canvas ref={cockpitAssetPieRef}></canvas>
                           </div>
                         </div>
                         {/* Custom Legend - fixed columns: name | value | share | 24h change - 3/5 of space */}
-                        <div className="col-span-3 space-y-0.5 flex flex-col justify-center">
+                        <div className="sm:col-span-3 space-y-1 sm:space-y-0.5 flex flex-col justify-center">
                           {assetAllocation.map((asset) => {
                             const percentage = (asset.value / metrics.totalValue) * 100;
                             const displayValue = asset.value >= 1000 
@@ -7229,31 +7230,30 @@ Check console (F12) for details.`);
                               <div 
                                 key={asset.name}
                                 onClick={() => setSelectedAssetType(asset.name)}
-                                className="grid items-center gap-x-1 px-1.5 py-0.5 bg-white dark:bg-slate-700 rounded cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors group"
-                                style={{ gridTemplateColumns: 'minmax(0, 1fr) 2.25rem 2.75rem 3.5rem' }}
+                                className="grid grid-cols-[minmax(0,1fr)_3rem_3.25rem_4.5rem] sm:grid-cols-[minmax(0,1fr)_2.25rem_2.75rem_3.5rem] items-center gap-x-1.5 sm:gap-x-1 px-2.5 sm:px-1.5 py-2 sm:py-0.5 bg-white dark:bg-slate-700 rounded cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors group"
                                 title={`Click to see all ${asset.name} positions`}
                               >
                                 {/* Column 1: name (flexible, truncates) */}
                                 <div className="flex items-center gap-1 min-w-0">
                                   <div
-                                    className="w-2.5 h-2.5 rounded-full flex-shrink-0 group-hover:scale-110 transition-transform"
+                                    className="w-3 h-3 sm:w-2.5 sm:h-2.5 rounded-full flex-shrink-0 group-hover:scale-110 transition-transform"
                                     style={{ backgroundColor: COLORS[asset.name] || '#64748b' }}
                                   ></div>
-                                  <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300 truncate">
+                                  <span className="text-sm sm:text-[11px] font-medium text-slate-700 dark:text-slate-300 truncate">
                                     {asset.name}
                                   </span>
                                 </div>
                                 {/* Column 2: value */}
-                                <span className="text-[11px] font-bold text-slate-900 dark:text-slate-50 text-right whitespace-nowrap tabular-nums">
+                                <span className="text-sm sm:text-[11px] font-bold text-slate-900 dark:text-slate-50 text-right whitespace-nowrap tabular-nums">
                                   {displayValue}
                                 </span>
                                 {/* Column 3: share of portfolio */}
-                                <span className="text-[10px] text-slate-500 dark:text-slate-400 text-right whitespace-nowrap tabular-nums">
+                                <span className="text-xs sm:text-[10px] text-slate-500 dark:text-slate-400 text-right whitespace-nowrap tabular-nums">
                                   {percentage.toFixed(1)}%
                                 </span>
                                 {/* Column 4: 24h change */}
                                 <span
-                                  className={`text-[10px] font-semibold text-right whitespace-nowrap tabular-nums ${asset.change24h > 0 ? 'text-green-600 dark:text-green-400' : asset.change24h < 0 ? 'text-red-600 dark:text-red-400' : 'text-slate-400 dark:text-slate-500'}`}
+                                  className={`text-xs sm:text-[10px] font-semibold text-right whitespace-nowrap tabular-nums ${asset.change24h > 0 ? 'text-green-600 dark:text-green-400' : asset.change24h < 0 ? 'text-red-600 dark:text-red-400' : 'text-slate-400 dark:text-slate-500'}`}
                                   title="Change in last 24 hours"
                                 >
                                   {asset.change24h > 0 ? '▲' : asset.change24h < 0 ? '▼' : ''}{asset.change24h > 0 ? '+' : ''}{asset.change24h.toFixed(2)}%
@@ -7273,15 +7273,15 @@ Check console (F12) for details.`);
                         <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Precious Metals</h3>
                         <span className="text-[10px] text-slate-500 dark:text-slate-400">💡 Click to view positions</span>
                       </div>
-                      <div className="grid grid-cols-5 gap-2" style={{ height: '220px' }}>
+                      <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 sm:gap-2 sm:h-[220px]">
                         {/* Pie Chart - 2/5 of space */}
-                        <div className="col-span-2 flex items-center justify-center">
-                          <div style={{ maxWidth: '200px', maxHeight: '200px', width: '100%', height: '100%' }}>
+                        <div className="sm:col-span-2 flex items-center justify-center">
+                          <div className="w-44 h-44 sm:w-full sm:h-full sm:max-w-[200px] sm:max-h-[200px]">
                             <canvas ref={cockpitPmPieRef}></canvas>
                           </div>
                         </div>
                         {/* Custom Legend - fixed columns: name | value | share | 24h change - 3/5 of space */}
-                        <div className="col-span-3 space-y-0.5 flex flex-col justify-center">
+                        <div className="sm:col-span-3 space-y-1 sm:space-y-0.5 flex flex-col justify-center">
                           {preciousMetalsAllocation.map((metal) => {
                             const totalPM = preciousMetalsAllocation.reduce((sum, m) => sum + m.value, 0);
                             const percentage = (metal.value / totalPM) * 100;
@@ -7292,31 +7292,30 @@ Check console (F12) for details.`);
                               <div 
                                 key={metal.name}
                                 onClick={() => setSelectedMetalType(metal.name)}
-                                className="grid items-center gap-x-1 px-1.5 py-0.5 bg-white dark:bg-slate-700 rounded cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors group"
-                                style={{ gridTemplateColumns: 'minmax(0, 1fr) 2.25rem 2.75rem 3.5rem' }}
+                                className="grid grid-cols-[minmax(0,1fr)_3rem_3.25rem_4.5rem] sm:grid-cols-[minmax(0,1fr)_2.25rem_2.75rem_3.5rem] items-center gap-x-1.5 sm:gap-x-1 px-2.5 sm:px-1.5 py-2 sm:py-0.5 bg-white dark:bg-slate-700 rounded cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors group"
                                 title={`Click to see all ${metal.name} positions`}
                               >
                                 {/* Column 1: name (flexible, truncates) */}
                                 <div className="flex items-center gap-1 min-w-0">
                                   <div
-                                    className="w-2.5 h-2.5 rounded-full flex-shrink-0 group-hover:scale-110 transition-transform"
+                                    className="w-3 h-3 sm:w-2.5 sm:h-2.5 rounded-full flex-shrink-0 group-hover:scale-110 transition-transform"
                                     style={{ backgroundColor: PRECIOUS_METALS_COLORS[metal.name] || '#f59e0b' }}
                                   ></div>
-                                  <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300 truncate">
+                                  <span className="text-sm sm:text-[11px] font-medium text-slate-700 dark:text-slate-300 truncate">
                                     {metal.name}
                                   </span>
                                 </div>
                                 {/* Column 2: value */}
-                                <span className="text-[11px] font-bold text-slate-900 dark:text-slate-50 text-right whitespace-nowrap tabular-nums">
+                                <span className="text-sm sm:text-[11px] font-bold text-slate-900 dark:text-slate-50 text-right whitespace-nowrap tabular-nums">
                                   {displayValue}
                                 </span>
                                 {/* Column 3: share of precious metals */}
-                                <span className="text-[10px] text-slate-500 dark:text-slate-400 text-right whitespace-nowrap tabular-nums">
+                                <span className="text-xs sm:text-[10px] text-slate-500 dark:text-slate-400 text-right whitespace-nowrap tabular-nums">
                                   {percentage.toFixed(1)}%
                                 </span>
                                 {/* Column 4: 24h change */}
                                 <span
-                                  className={`text-[10px] font-semibold text-right whitespace-nowrap tabular-nums ${metal.change24h > 0 ? 'text-green-600 dark:text-green-400' : metal.change24h < 0 ? 'text-red-600 dark:text-red-400' : 'text-slate-400 dark:text-slate-500'}`}
+                                  className={`text-xs sm:text-[10px] font-semibold text-right whitespace-nowrap tabular-nums ${metal.change24h > 0 ? 'text-green-600 dark:text-green-400' : metal.change24h < 0 ? 'text-red-600 dark:text-red-400' : 'text-slate-400 dark:text-slate-500'}`}
                                   title="Change in last 24 hours"
                                 >
                                   {metal.change24h > 0 ? '▲' : metal.change24h < 0 ? '▼' : ''}{metal.change24h > 0 ? '+' : ''}{metal.change24h.toFixed(2)}%
@@ -8826,6 +8825,140 @@ Check console (F12) for details.`);
                 )}
               </div>
             )}
+
+            {/* Market Board Tab - condensed price list of all positions + watchlist, grouped by category */}
+            {activeTab === 'market' && (() => {
+              const isPlnItem = (it) => it.currency === 'PLN' || (it.symbol && it.symbol.includes('.PL'));
+              const hasSymbol = (it) => it.symbol && it.symbol !== '-';
+
+              // Build rows: positions first, then watchlist items (one row per symbol per category)
+              const groups = {};
+              const addRow = (category, row) => {
+                const cat = category || 'Other';
+                if (!groups[cat]) groups[cat] = [];
+                const dup = hasSymbol(row)
+                  ? groups[cat].find(r => r.symbol === row.symbol)
+                  : null;
+                if (!dup) groups[cat].push(row);
+              };
+
+              displayPositions.forEach(pos => {
+                const info = displayPriceData[pos.symbol];
+                addRow(pos.type, {
+                  key: `p-${pos.id}`,
+                  name: pos.name || pos.symbol,
+                  symbol: hasSymbol(pos) ? pos.symbol : '',
+                  price: pos.currentPrice,
+                  isPLN: isPlnItem(pos),
+                  change24h: info && typeof info.change24h === 'number' ? info.change24h : null
+                });
+              });
+
+              displayWatchlist.forEach(item => {
+                const info = displayWatchlistPriceData[item.symbol];
+                addRow(item.type, {
+                  key: `w-${item.id}`,
+                  name: item.name || item.symbol,
+                  symbol: hasSymbol(item) ? item.symbol : '',
+                  price: info && info.currentPrice != null ? info.currentPrice : item.currentPrice,
+                  isPLN: isPlnItem(item),
+                  change24h: info && typeof info.change24h === 'number' ? info.change24h : null
+                });
+              });
+
+              // Order categories like the rest of the app; unknown ones go last
+              const categories = Object.keys(groups).sort((a, b) => {
+                const ia = assetTypes.indexOf(a), ib = assetTypes.indexOf(b);
+                return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+              });
+
+              const gridCols = 'minmax(0, 1fr) 4.25rem 5.5rem 3.75rem';
+
+              return (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-lg font-semibold text-slate-800 dark:text-slate-100">Market Board</h2>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">Positions + watchlist · 24h change</span>
+                  </div>
+
+                  {categories.length === 0 ? (
+                    <div className="text-center py-12 text-slate-500 dark:text-slate-400 text-sm">
+                      No positions or watchlist items yet
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 items-start">
+                      {categories.map(cat => {
+                        const rows = [...groups[cat]].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+                        return (
+                          <div key={cat} className="bg-slate-50 dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+                            {/* Panel header */}
+                            <div className="flex items-center justify-between px-3 py-2 border-b border-slate-200 dark:border-slate-700">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <div
+                                  className="w-2.5 h-2.5 rounded-full flex-shrink-0"
+                                  style={{ backgroundColor: COLORS[cat] || '#64748b' }}
+                                ></div>
+                                <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100 truncate">{cat}</h3>
+                              </div>
+                              <span className="text-[10px] text-slate-500 dark:text-slate-400">{rows.length}</span>
+                            </div>
+
+                            {/* Column labels */}
+                            <div
+                              className="grid gap-x-2 px-3 py-1 text-[9px] uppercase tracking-wide text-slate-400 dark:text-slate-500"
+                              style={{ gridTemplateColumns: gridCols }}
+                            >
+                              <span>Name</span>
+                              <span>Symbol</span>
+                              <span className="text-right">Price</span>
+                              <span className="text-right">24h</span>
+                            </div>
+
+                            {/* Rows */}
+                            <div className="px-1.5 pb-1.5 space-y-px">
+                              {rows.map(row => (
+                                <div
+                                  key={row.key}
+                                  className="grid items-center gap-x-2 px-1.5 py-0.5 rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+                                  style={{ gridTemplateColumns: gridCols }}
+                                >
+                                  <span className="text-[11px] font-medium text-slate-800 dark:text-slate-200 truncate" title={row.name}>
+                                    {row.name}
+                                  </span>
+                                  <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate" title={row.symbol}>
+                                    {row.symbol || '–'}
+                                  </span>
+                                  <span className="text-[11px] text-slate-900 dark:text-slate-50 text-right whitespace-nowrap tabular-nums">
+                                    {row.price != null && !isNaN(row.price)
+                                      ? (row.isPLN
+                                          ? `${Number(row.price).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PLN`
+                                          : `$${Number(row.price).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)
+                                      : '–'}
+                                  </span>
+                                  <span
+                                    className={`text-[10px] font-semibold text-right whitespace-nowrap tabular-nums ${
+                                      row.change24h == null || row.change24h === 0
+                                        ? 'text-slate-400 dark:text-slate-500'
+                                        : row.change24h > 0
+                                          ? 'text-green-600 dark:text-green-400'
+                                          : 'text-red-600 dark:text-red-400'
+                                    }`}
+                                  >
+                                    {row.change24h == null
+                                      ? '–'
+                                      : `${row.change24h > 0 ? '+' : ''}${row.change24h.toFixed(2)}%`}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Positions Tab */}
             {activeTab === 'positions' && (
