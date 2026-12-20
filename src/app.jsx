@@ -1164,7 +1164,7 @@ Your cloud data now matches localStorage exactly.`;
   const OTHER_INSTRUMENTS = [
     { symbol: 'DX=F', name: 'US Dollar Index Futures', decimals: 3, note: 'Index level (points), not a currency amount' },
     { symbol: '2YY=F', name: 'US 2-Year Yield', decimals: 3, kind: 'yield', note: 'Yield in % · CBOT Micro 2-Year Yield futures' },
-    { symbol: '^TNX', name: 'US 10-Year Yield', decimals: 3, kind: 'yield', scaleIfAbove: 20, note: 'Yield in % · Cboe 10-Year Treasury Yield index' }
+    { symbol: '10Y=F', name: 'US 10-Year Yield', decimals: 3, kind: 'yield', note: 'Yield in % · CBOT Micro 10-Year Yield futures' }
   ];
   const [otherQuotes, setOtherQuotes] = useState(() => {
     try { return JSON.parse(localStorage.getItem('market_other_quotes') || '{}'); } catch (e) { return {}; }
