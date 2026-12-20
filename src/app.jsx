@@ -207,10 +207,20 @@ const PortfolioManager = () => {
     DE: 'EUR', F: 'EUR', MI: 'EUR', PA: 'EUR', AS: 'EUR', MC: 'EUR', BR: 'EUR', LS: 'EUR', VI: 'EUR', HE: 'EUR', IR: 'EUR',
     UK: 'GBP', L: 'GBP', SW: 'CHF', TO: 'CAD', V: 'CAD', AX: 'AUD', T: 'JPY', ST: 'SEK', OL: 'NOK', CO: 'DKK', PR: 'CZK', HK: 'HKD'
   };
+  const symbolSuffix = (symbol) => symbol && symbol.includes('.') ? symbol.split('.').pop().toUpperCase() : '';
+
+  // Crypto positions: a symbol with an exchange suffix (e.g. IBIT.US, BTCE.DE) is a crypto ETF/ETP,
+  // priced like a stock. '.CRYPTO' or no suffix (e.g. BTC) is the coin itself, tracked as a total value.
+  const EXCHANGE_SUFFIXES = Object.keys(SUFFIX_CURRENCY).filter(k => k !== 'CRYPTO');
+  const isCryptoFundSymbol = (symbol) => EXCHANGE_SUFFIXES.includes(symbolSuffix(symbol));
+  const isCryptoFund = (item) => !!item && item.type === 'Crypto' && isCryptoFundSymbol(item.symbol);
+  // Cash and crypto coins are a single total value: no quantity/price and no price fetching
+  const isValueOnly = (item) => !!item && (item.type === 'Cash' || (item.type === 'Crypto' && !isCryptoFundSymbol(item.symbol)));
+
   const guessCurrency = (symbol, type) => {
+    if (type === 'Crypto' && isCryptoFundSymbol(symbol)) return SUFFIX_CURRENCY[symbolSuffix(symbol)];
     if (['Stocks (PL)', 'Stocks (Poland)', 'Cash', 'Crypto'].includes(type)) return 'PLN';
-    const suffix = symbol && symbol.includes('.') ? symbol.split('.').pop().toUpperCase() : '';
-    return SUFFIX_CURRENCY[suffix] || 'USD';
+    return SUFFIX_CURRENCY[symbolSuffix(symbol)] || 'USD';
   };
 
   const fxRate = (currency) => {
@@ -1388,7 +1398,7 @@ Your cloud data now matches localStorage exactly.`;
       <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
         {newPosition.currency
           ? 'Enter the prices below in this currency.'
-          : `Suggested from the ${newPosition.symbol && !['Stocks (PL)', 'Stocks (Poland)', 'Cash', 'Crypto'].includes(newPosition.type) ? 'symbol' : 'type'}. Enter the prices below in this currency.`}
+          : `Suggested from the ${newPosition.symbol && (isCryptoFund(newPosition) || !['Stocks (PL)', 'Stocks (Poland)', 'Cash', 'Crypto'].includes(newPosition.type)) ? 'symbol' : 'type'}. Enter the prices below in this currency.`}
       </p>
     </div>
   );
@@ -2853,7 +2863,7 @@ ${portfolioData.map(p => `
     // Include: positions with symbols (not Cash/Crypto) OR positions with SPOT tag
     const tradablePositions = displayPositions.filter(p => {
       const hasSpotTag = p.tags && p.tags.includes('SPOT');
-      const isNormalTradable = p.type !== 'Cash' && p.type !== 'Crypto' && p.symbol && p.symbol.trim() !== '';
+      const isNormalTradable = !isValueOnly(p) && p.symbol && p.symbol.trim() !== '';
       return isNormalTradable || (hasSpotTag && p.symbol && p.symbol.trim() !== '');
     });
     
@@ -3223,8 +3233,8 @@ ${portfolioData.map(p => `
   
 
   const addPosition = () => {
-    // For cash and crypto types, only name and totalValue are required
-    if (newPosition.type === 'Cash' || newPosition.type === 'Crypto') {
+    // Cash and crypto coins: only name and totalValue are required (crypto ETFs/ETPs are saved like stocks below)
+    if (isValueOnly(newPosition)) {
       if (!newPosition.name || !newPosition.totalValue) {
         alert('Please enter name and total value');
         return;
@@ -3295,7 +3305,7 @@ ${portfolioData.map(p => `
     
     // For Cash/Crypto positions, show PLN value (totalValue)
     let totalValueForEdit = '';
-    if (pos.type === 'Cash' || pos.type === 'Crypto') {
+    if (isValueOnly(pos)) {
       totalValueForEdit = pos.totalValue ? pos.totalValue.toString() : '';
     } else if (pos.totalValue) {
       totalValueForEdit = pos.totalValue.toString();
@@ -3324,8 +3334,8 @@ ${portfolioData.map(p => `
   };
 
   const updatePosition = () => {
-    // For cash and crypto types
-    if (newPosition.type === 'Cash' || newPosition.type === 'Crypto') {
+    // Cash and crypto coins (crypto ETFs/ETPs are updated like stocks below)
+    if (isValueOnly(newPosition)) {
       if (!newPosition.name || !newPosition.totalValue) return;
       
       // Cash/Crypto is stored in PLN directly
@@ -4223,7 +4233,7 @@ ${portfolioData.map(p => `
     const positionsWithPriceData = displayPositions
       .filter(pos => {
         const priceInfo = displayPriceData[pos.symbol];
-        return priceInfo && priceInfo.change24h !== undefined && pos.type !== 'Cash' && pos.type !== 'Crypto';
+        return priceInfo && priceInfo.change24h !== undefined && !isValueOnly(pos);
       })
       .map(pos => ({
         symbol: pos.symbol,
@@ -5562,7 +5572,7 @@ Remember: You have full access to real-time market data through functions - use 
 
   const TAX_BUCKETS = {
     taxable: { label: 'Taxable · securities', icon: '🧾', note: '19% Belka tax on the combined gain of these positions. Losses reduce the tax.' },
-    crypto: { label: 'Taxable · crypto', icon: '🪙', note: "19%, counted separately from securities: crypto losses can't offset stock gains." },
+    crypto: { label: 'Taxable · crypto', icon: '🪙', note: "19%, counted separately from securities: crypto losses can't offset stock gains. Crypto ETFs/ETPs (e.g. IBIT.US) count as securities instead." },
     ike: { label: 'IKE', icon: '🛡', note: 'No Belka tax, as long as you keep to the IKE rules (no early withdrawal).' },
     ikze: { label: 'IKZE', icon: '🛡', note: 'No Belka tax. A 10% flat tax applies to the whole payout when you withdraw.' },
     oki: { label: 'OKI', icon: '🛡', note: 'No Belka tax up to 100 000 zł average account value (OKI starts 1 Jan 2027). Above that, a small yearly tax on account value applies (about 0.85% for 2027).' },
@@ -5586,7 +5596,7 @@ Remember: You have full access to real-time market data through functions - use 
     else if (tags.includes('IKZE')) bucket = 'ikze';
     else if (tags.includes('OKI')) bucket = 'oki';
     else if (pos.type === 'Precious Metals' && tags.includes('SPOT')) bucket = 'physical';
-    else if (pos.type === 'Crypto') bucket = 'crypto';
+    else if (pos.type === 'Crypto' && !isCryptoFund(pos)) bucket = 'crypto'; // crypto ETFs/ETPs are securities
     else bucket = 'taxable';
 
     const taxed = bucket === 'taxable' || bucket === 'crypto';
@@ -5647,7 +5657,7 @@ Remember: You have full access to real-time market data through functions - use 
   // When the real trading currency differs, the average price might have been typed in $ (the form asked for $),
   // so each such position is listed once for the user to confirm or convert.
   const currencyReview = demoMode ? [] : positions
-    .filter(p => !p.fxv && p.type !== 'Cash' && p.type !== 'Crypto' && currencyBefore(p) !== getCurrency(p))
+    .filter(p => !p.fxv && !isValueOnly(p) && currencyBefore(p) !== getCurrency(p))
     .map(p => ({ pos: p, before: currencyBefore(p), now: getCurrency(p) }));
 
   const resolveCurrencyReview = (id, convertAvg) => {
@@ -7886,7 +7896,7 @@ Check console (F12) for details.`);
                 const positionsWithChange = displayPositions
                   .filter(pos => {
                     const priceInfo = displayPriceData[pos.symbol];
-                    return priceInfo && priceInfo.change24h !== undefined && pos.type !== 'Cash' && pos.type !== 'Crypto';
+                    return priceInfo && priceInfo.change24h !== undefined && !isValueOnly(pos);
                   })
                   .map(pos => ({
                     ...pos,
@@ -8019,7 +8029,7 @@ Check console (F12) for details.`);
                 const positionsWithChange = displayPositions
                   .filter(pos => {
                     const priceInfo = displayPriceData[pos.symbol];
-                    return priceInfo && priceInfo.change24h !== undefined && pos.type !== 'Cash' && pos.type !== 'Crypto';
+                    return priceInfo && priceInfo.change24h !== undefined && !isValueOnly(pos);
                   })
                   .map(pos => ({
                     ...pos,
@@ -9749,27 +9759,66 @@ Check console (F12) for details.`);
                           </label>
                           <input
                             type="text"
-                            placeholder="e.g., BTC, ETH, SOL"
+                            placeholder="e.g., BTC, ETH.CRYPTO or IBIT.US"
                             value={newPosition.symbol}
                             onChange={(e) => setNewPosition({ ...newPosition, symbol: e.target.value.toUpperCase() })}
                             className="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                           />
-                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Shown next to the name. Crypto values aren't updated automatically.</p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                            {isCryptoFund(newPosition)
+                              ? 'Exchange-listed crypto fund: priced automatically, like a stock.'
+                              : 'BTC or BTC.CRYPTO = the coin itself, tracked by total value. For a crypto ETF/ETP add its exchange (e.g. IBIT.US, BTCE.DE) to get live prices.'}
+                          </p>
                         </div>
                       )}
 
                       {renderCurrencySelect('focus:ring-blue-500')}
 
-                      <div>
-                        <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Total Value ({formCurrency}) *</label>
-                        <input
-                          type="number"
-                          placeholder="0.00"
-                          value={newPosition.totalValue}
-                          onChange={(e) => setNewPosition({ ...newPosition, totalValue: e.target.value })}
-                          className="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                        />
-                      </div>
+                      {isCryptoFund(newPosition) ? (
+                        <>
+                          <div>
+                            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Quantity *</label>
+                            <input
+                              type="number"
+                              placeholder="0"
+                              value={newPosition.quantity}
+                              onChange={(e) => setNewPosition({ ...newPosition, quantity: e.target.value })}
+                              className="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Average Price ({formCurrency}) *</label>
+                            <input
+                              type="number"
+                              placeholder="0.00"
+                              value={newPosition.avgPrice}
+                              onChange={(e) => setNewPosition({ ...newPosition, avgPrice: e.target.value })}
+                              className="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Current Price ({formCurrency})</label>
+                            <input
+                              type="number"
+                              placeholder="Optional · fetched automatically"
+                              value={newPosition.currentPrice}
+                              onChange={(e) => setNewPosition({ ...newPosition, currentPrice: e.target.value })}
+                              className="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                            />
+                          </div>
+                        </>
+                      ) : (
+                        <div>
+                          <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Total Value ({formCurrency}) *</label>
+                          <input
+                            type="number"
+                            placeholder="0.00"
+                            value={newPosition.totalValue}
+                            onChange={(e) => setNewPosition({ ...newPosition, totalValue: e.target.value })}
+                            className="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                          />
+                        </div>
+                      )}
 
                       <div>
                         <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Tags (optional)</label>
@@ -9972,28 +10021,67 @@ Check console (F12) for details.`);
                           </label>
                           <input
                             type="text"
-                            placeholder="e.g., BTC, ETH, SOL"
+                            placeholder="e.g., BTC, ETH.CRYPTO or IBIT.US"
                             value={newPosition.symbol}
                             onChange={(e) => setNewPosition({ ...newPosition, symbol: e.target.value.toUpperCase() })}
                             className="w-full px-4 py-2 bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-transparent"
                           />
-                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Shown next to the name. Crypto values aren't updated automatically.</p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                            {isCryptoFund(newPosition)
+                              ? 'Exchange-listed crypto fund: priced automatically, like a stock.'
+                              : 'BTC or BTC.CRYPTO = the coin itself, tracked by total value. For a crypto ETF/ETP add its exchange (e.g. IBIT.US, BTCE.DE) to get live prices.'}
+                          </p>
                         </div>
                       )}
 
                       {renderCurrencySelect('focus:ring-amber-500')}
 
                       {/* Total Value for Cash/Crypto */}
-                      <div>
-                        <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Total Value ({formCurrency}) *</label>
-                        <input
-                          type="number"
-                          placeholder="0.00"
-                          value={newPosition.totalValue}
-                          onChange={(e) => setNewPosition({ ...newPosition, totalValue: e.target.value })}
-                          className="w-full px-4 py-2 bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-transparent"
-                        />
-                      </div>
+                      {isCryptoFund(newPosition) ? (
+                        <>
+                          <div>
+                            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Quantity *</label>
+                            <input
+                              type="number"
+                              placeholder="0"
+                              value={newPosition.quantity}
+                              onChange={(e) => setNewPosition({ ...newPosition, quantity: e.target.value })}
+                              className="w-full px-4 py-2 bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-transparent"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Average Price ({formCurrency}) *</label>
+                            <input
+                              type="number"
+                              placeholder="0.00"
+                              value={newPosition.avgPrice}
+                              onChange={(e) => setNewPosition({ ...newPosition, avgPrice: e.target.value })}
+                              className="w-full px-4 py-2 bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-transparent"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Current Price ({formCurrency})</label>
+                            <input
+                              type="number"
+                              placeholder="Optional · fetched automatically"
+                              value={newPosition.currentPrice}
+                              onChange={(e) => setNewPosition({ ...newPosition, currentPrice: e.target.value })}
+                              className="w-full px-4 py-2 bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-transparent"
+                            />
+                          </div>
+                        </>
+                      ) : (
+                        <div>
+                          <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Total Value ({formCurrency}) *</label>
+                          <input
+                            type="number"
+                            placeholder="0.00"
+                            value={newPosition.totalValue}
+                            onChange={(e) => setNewPosition({ ...newPosition, totalValue: e.target.value })}
+                            className="w-full px-4 py-2 bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-transparent"
+                          />
+                        </div>
+                      )}
 
                       {/* Tags for Cash/Crypto */}
                       <div>
@@ -10168,7 +10256,7 @@ Check console (F12) for details.`);
                       • <strong>Polish stocks:</strong> PKO.PL, CDR.PL (prices in PLN 🇵🇱)<br/>
                       • <strong>UK stocks/ETFs:</strong> ISLN.UK, GDXJ.UK, BP.UK (prices in GBP; pence are converted)<br/>
                       • <strong>German / Italian listings:</strong> SAP.DE, ENI.MI (prices in EUR)<br/>
-                      • <strong>Crypto:</strong> choose the Crypto type and enter the total value; the symbol (e.g. BTC) is optional and only a label<br/>
+                      • <strong>Crypto:</strong> choose the Crypto type. Coins (BTC, ETH.CRYPTO or no symbol) are tracked by total value; crypto ETFs/ETPs with an exchange (IBIT.US, BTCE.DE) get quantity and live prices<br/>
                       • Stock and ETF prices are fetched automatically from Finnhub/Yahoo Finance
                     </p>
                     <p className="text-xs text-green-700 dark:text-green-400 mt-2">
@@ -10342,7 +10430,7 @@ Check console (F12) for details.`);
                                   >
                                     {pos.symbol || '-'}
                                   </button>
-                                  {pos.symbol && pos.symbol !== '-' && pos.type !== 'Crypto' && (
+                                  {pos.symbol && pos.symbol !== '-' && !isValueOnly(pos) && (
                                     <button
                                       onClick={() => {
                                         setSelectedStockSymbol(pos.symbol);
@@ -10386,14 +10474,14 @@ Check console (F12) for details.`);
                                 )}
                               </td>
                               <td className="px-6 py-4 text-sm text-slate-900 dark:text-slate-50 text-right">
-                                {pos.type === 'Cash' || pos.type === 'Crypto' ? '-' : pos.quantity}
+                                {isValueOnly(pos) ? '-' : pos.quantity}
                               </td>
                               <td className="px-6 py-4 text-sm text-slate-900 dark:text-slate-50 text-right">
                                 <div className="flex items-center justify-end gap-1">
-                                  {pos.type === 'Cash' || pos.type === 'Crypto' ? '-' : 
+                                  {isValueOnly(pos) ? '-' : 
                                     withCurrency(pos.currentPrice.toFixed(2), getCurrency(pos))
                                   }
-                                  {hasRealPrice && pos.type !== 'Cash' && pos.type !== 'Crypto' && (
+                                  {hasRealPrice && !isValueOnly(pos) && (
                                     <span className="text-xs text-green-600" title="Live price">●</span>
                                   )}
                                 </div>
@@ -10411,7 +10499,7 @@ Check console (F12) for details.`);
                                 })()}
                               </td>
                               <td className="px-6 py-4 text-sm text-right">
-                                {pos.type === 'Cash' || pos.type === 'Crypto' ? (
+                                {isValueOnly(pos) ? (
                                   <span className="text-xs text-slate-400">-</span>
                                 ) : (
                                   <>
@@ -10489,7 +10577,7 @@ Check console (F12) for details.`);
                               ) : (
                                 <span className="text-lg font-bold text-slate-700 dark:text-slate-300">-</span>
                               )}
-                              {pos.symbol && pos.symbol !== '-' && pos.type !== 'Crypto' && (
+                              {pos.symbol && pos.symbol !== '-' && !isValueOnly(pos) && (
                                 <button
                                   onClick={() => {
                                     setSelectedStockSymbol(pos.symbol);
@@ -10539,7 +10627,7 @@ Check console (F12) for details.`);
                         {/* Stats Grid */}
                         <div className="grid grid-cols-2 gap-3 mb-3 pb-3 border-b border-slate-200 dark:border-slate-600">
                           {/* Quantity */}
-                          {pos.type !== 'Cash' && pos.type !== 'Crypto' && (
+                          {!isValueOnly(pos) && (
                             <div>
                               <div className="text-xs text-slate-500 dark:text-slate-400">Quantity</div>
                               <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">{pos.quantity}</div>
@@ -10547,7 +10635,7 @@ Check console (F12) for details.`);
                           )}
                           
                           {/* Current Price */}
-                          {pos.type !== 'Cash' && pos.type !== 'Crypto' && (
+                          {!isValueOnly(pos) && (
                             <div>
                               <div className="text-xs text-slate-500 dark:text-slate-400">Current Price</div>
                               <div className="text-sm font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1">
@@ -10558,7 +10646,7 @@ Check console (F12) for details.`);
                           )}
                           
                           {/* Avg Price */}
-                          {pos.type !== 'Cash' && pos.type !== 'Crypto' && (
+                          {!isValueOnly(pos) && (
                             <div>
                               <div className="text-xs text-slate-500 dark:text-slate-400">Avg Price</div>
                               <div className="text-sm font-semibold text-slate-600 dark:text-slate-400">
@@ -10568,7 +10656,7 @@ Check console (F12) for details.`);
                           )}
                           
                           {/* 24h Change */}
-                          {pos.type !== 'Cash' && pos.type !== 'Crypto' && (
+                          {!isValueOnly(pos) && (
                             <div>
                               <div className="text-xs text-slate-500 dark:text-slate-400">24h Change</div>
                               <div className={`text-sm font-semibold flex items-center gap-1 ${change24h >= 0 ? 'text-green-600' : 'text-red-600'}`}>
