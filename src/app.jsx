@@ -1159,8 +1159,12 @@ Your cloud data now matches localStorage exactly.`;
   const [loadingFutures, setLoadingFutures] = useState(false);
 
   // Market Board "Other" section: market instruments that aren't holdings (Yahoo Finance symbols)
+  // kind 'yield': value is a yield in %, 24h change shown in basis points (bp)
+  // scaleIfAbove: some yield indexes are published ×10 (42.5 = 4.25%); values above this are divided by 10
   const OTHER_INSTRUMENTS = [
-    { symbol: 'DX=F', name: 'US Dollar Index Futures', decimals: 3, note: 'Index level (points), not a currency amount' }
+    { symbol: 'DX=F', name: 'US Dollar Index Futures', decimals: 3, note: 'Index level (points), not a currency amount' },
+    { symbol: '2YY=F', name: 'US 2-Year Yield', decimals: 3, kind: 'yield', note: 'Yield in % · CBOT Micro 2-Year Yield futures' },
+    { symbol: '^TNX', name: 'US 10-Year Yield', decimals: 3, kind: 'yield', scaleIfAbove: 20, note: 'Yield in % · Cboe 10-Year Treasury Yield index' }
   ];
   const [otherQuotes, setOtherQuotes] = useState(() => {
     try { return JSON.parse(localStorage.getItem('market_other_quotes') || '{}'); } catch (e) { return {}; }
@@ -3925,9 +3929,15 @@ ${portfolioData.map(p => `
           const data = await response.json();
           const q = readYahooMeta(data.chart?.result?.[0]?.meta);
           if (!q) throw new Error('no price in response');
+          const scale = inst.scaleIfAbove && q.price > inst.scaleIfAbove ? 10 : 1;
+          const price = q.price / scale;
+          const prevClose = q.prevClose ? q.prevClose / scale : null;
           return [inst.symbol, {
-            price: q.price,
-            change24h: q.prevClose ? ((q.price - q.prevClose) / q.prevClose * 100) : null,
+            price,
+            prevClose,
+            change24h: prevClose ? ((price - prevClose) / prevClose * 100) : null,
+            // yields: change in basis points (1 bp = 0.01 percentage point)
+            changeBp: inst.kind === 'yield' && prevClose != null ? (price - prevClose) * 100 : null,
             updatedAt: new Date().toISOString()
           }];
         } catch (err) {
@@ -9523,9 +9533,13 @@ Check console (F12) for details.`);
             const tags = row.isOther ? '' : row.tags && row.tags.length
               ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 2px;">${row.tags.map(t => `<span style="padding:1px 7px;border-radius:9999px;background:rgba(59,130,246,.25);color:#bfdbfe;font-size:10px;font-weight:600;">${esc(t)}</span>`).join('')}</div>`
               : `<div style="color:#64748b;font-size:10px;margin:4px 0 2px;">No tags</div>`;
-            const change = row.change24h == null
-              ? line('24h change', '–')
-              : line('24h change', signed(row.change24h, `${row.change24h.toFixed(2)}%`), signColor(row.change24h));
+            const change = row.changeBp !== undefined
+              ? (row.changeBp == null
+                  ? line('24h change', '–')
+                  : line('24h change', signed(row.changeBp, `${row.changeBp.toFixed(1)} bp`) + ` <span style="color:#94a3b8;font-weight:400;">(${signed(row.changeBp, (row.changeBp / 100).toFixed(3))} pp)</span>`, signColor(row.changeBp)))
+              : row.change24h == null
+                ? line('24h change', '–')
+                : line('24h change', signed(row.change24h, `${row.change24h.toFixed(2)}%`), signColor(row.change24h));
 
             let holding;
             if (row.isPosition) {
@@ -9565,7 +9579,7 @@ Check console (F12) for details.`);
               ${tags}
               <div style="border-top:1px solid rgba(148,163,184,.25);margin:6px 0;"></div>
               <div style="display:grid;gap:3px;">
-                ${line('Price', fmtPrice(row))}
+                ${line(row.changeBp !== undefined ? 'Yield' : 'Price', fmtPrice(row))}
                 ${change}
                 ${holding}
               </div>`;
@@ -9600,9 +9614,10 @@ Check console (F12) for details.`);
                 symbol: inst.symbol,
                 price: q ? q.price : null,
                 priceText: q && q.price != null
-                  ? Number(q.price).toLocaleString('pl-PL', { minimumFractionDigits: inst.decimals, maximumFractionDigits: inst.decimals })
+                  ? Number(q.price).toLocaleString('pl-PL', { minimumFractionDigits: inst.decimals, maximumFractionDigits: inst.decimals }) + (inst.kind === 'yield' ? '%' : '')
                   : null,
                 change24h: q && typeof q.change24h === 'number' ? q.change24h : null,
+                changeBp: inst.kind === 'yield' ? (q && typeof q.changeBp === 'number' ? q.changeBp : null) : undefined,
                 isOther: true,
                 note: inst.note,
                 updatedAt: q ? q.updatedAt : null,
@@ -9664,7 +9679,9 @@ Check console (F12) for details.`);
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 items-start">
                   {categories.map(cat => {
-                    const rows = [...groups[cat]].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+                    const rows = cat === 'Other'
+                      ? [...groups[cat]]
+                      : [...groups[cat]].sort((a, b) => String(a.name).localeCompare(String(b.name)));
                     return (
                       <div key={cat} className="bg-slate-50 dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
                         {/* Panel header */}
@@ -9716,19 +9733,29 @@ Check console (F12) for details.`);
                                   ? withCurrency(Number(row.price).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), row.currency)
                                   : '–'}
                               </span>
-                              <span
-                                className={`text-[10px] font-semibold text-right whitespace-nowrap tabular-nums ${
-                                  row.change24h == null || row.change24h === 0
-                                    ? 'text-slate-400 dark:text-slate-500'
-                                    : row.change24h > 0
-                                      ? 'text-green-600 dark:text-green-400'
-                                      : 'text-red-600 dark:text-red-400'
-                                }`}
-                              >
-                                {row.change24h == null
-                                  ? '–'
-                                  : `${row.change24h > 0 ? '+' : ''}${row.change24h.toFixed(2)}%`}
-                              </span>
+                              {(() => {
+                                // Yields show the change in basis points; everything else in %
+                                const isYield = row.changeBp !== undefined;
+                                const v = isYield ? row.changeBp : row.change24h;
+                                return (
+                                  <span
+                                    className={`text-[10px] font-semibold text-right whitespace-nowrap tabular-nums ${
+                                      v == null || v === 0
+                                        ? 'text-slate-400 dark:text-slate-500'
+                                        : v > 0
+                                          ? 'text-green-600 dark:text-green-400'
+                                          : 'text-red-600 dark:text-red-400'
+                                    }`}
+                                    title={isYield ? 'Change in basis points (1 bp = 0.01 percentage point)' : undefined}
+                                  >
+                                    {v == null
+                                      ? '–'
+                                      : isYield
+                                        ? `${v > 0 ? '+' : ''}${v.toFixed(1)} bp`
+                                        : `${v > 0 ? '+' : ''}${v.toFixed(2)}%`}
+                                  </span>
+                                );
+                              })()}
                             </div>
                           ))}
                         </div>
