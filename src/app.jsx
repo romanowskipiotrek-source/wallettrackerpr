@@ -1162,7 +1162,7 @@ Your cloud data now matches localStorage exactly.`;
   // kind 'yield': value is a yield in %, 24h change shown in basis points (bp)
   // scaleIfAbove: some yield indexes are published ×10 (42.5 = 4.25%); values above this are divided by 10
   const OTHER_INSTRUMENTS = [
-    { symbol: 'DX=F', name: 'US Dollar Index Futures', decimals: 3, note: 'Index level (points), not a currency amount' },
+    { symbol: 'DX-Y.NYB', name: 'US Dollar Index', decimals: 3, note: 'Index level (points), not a currency amount · ICE US Dollar Index' },
     { symbol: '2YY=F', name: 'US 2-Year Yield', decimals: 3, kind: 'yield', note: 'Yield in % · CBOT Micro 2-Year Yield futures' },
     { symbol: '10Y=F', name: 'US 10-Year Yield', decimals: 3, kind: 'yield', note: 'Yield in % · CBOT Micro 10-Year Yield futures' }
   ];
