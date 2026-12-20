@@ -155,8 +155,98 @@ const PortfolioManager = () => {
     'SPOT'
   ];
 
-  // USD to PLN exchange rate (update this periodically)
-  const [usdToPlnRate, setUsdToPlnRate] = useState(4.0); // Default rate
+  // ============================================================
+  // CURRENCIES & EXCHANGE RATES
+  // A position's avgPrice and currentPrice are in its own currency (pos.currency).
+  // fxRates[CODE] = how many PLN one unit of that currency is worth.
+  // ============================================================
+  const SUPPORTED_CURRENCIES = ['PLN', 'USD', 'EUR', 'GBP', 'CHF', 'CAD', 'AUD', 'JPY', 'SEK', 'NOK', 'DKK', 'CZK', 'HUF', 'HKD'];
+  const CURRENCY_SYMBOLS = { USD: '$', EUR: '€', GBP: '£' };
+  // Used only until rates have been fetched once; after that the last fetched rates are kept
+  const FALLBACK_FX = { PLN: 1, USD: 4.0, EUR: 4.3, GBP: 5.0, CHF: 4.5 };
+
+  const readSavedFx = () => {
+    try { return JSON.parse(localStorage.getItem('fx_rates') || 'null'); } catch (e) { return null; }
+  };
+  const [fxRates, setFxRates] = useState(() => {
+    const saved = readSavedFx();
+    return saved && saved.rates && saved.rates.USD ? { ...FALLBACK_FX, ...saved.rates, PLN: 1 } : FALLBACK_FX;
+  });
+  const [fxUpdatedAt, setFxUpdatedAt] = useState(() => (readSavedFx() || {}).updatedAt || null);
+  // Kept for figures that are always in USD (e.g. dividend data for US stocks)
+  const usdToPlnRate = fxRates.USD;
+
+  // Positions saved before currencies could be chosen got 'USD' for everything except Polish stocks.
+  // For those, the exchange suffix tells the real currency (the old price fetch already assumed these).
+  const LEGACY_SUFFIX_CURRENCY = { PL: 'PLN', WA: 'PLN', DE: 'EUR', MI: 'EUR' };
+
+  // Currency of a position or watchlist item
+  const getCurrency = (item) => {
+    if (!item) return 'USD';
+    const stored = item.currency ? String(item.currency).toUpperCase() : '';
+    if (item.fxv && stored) return stored; // chosen or confirmed since multi-currency support
+    const suffix = item.symbol && item.symbol.includes('.') ? item.symbol.split('.').pop().toUpperCase() : '';
+    if ((!stored || stored === 'USD') && LEGACY_SUFFIX_CURRENCY[suffix]) return LEGACY_SUFFIX_CURRENCY[suffix];
+    if (stored) return stored;
+    return ['Stocks (PL)', 'Stocks (Poland)', 'Cash', 'Crypto'].includes(item.type) ? 'PLN' : 'USD';
+  };
+
+  // How the app valued a position before multi-currency support: PLN for Polish listings, USD for everything else
+  const legacyCurrency = (item) =>
+    (item.currency === 'PLN' || (item.symbol && item.symbol.includes('.PL'))) ? 'PLN' : 'USD';
+  // Currency the position was valued in before (for the one-time currency review)
+  const currencyBefore = (item) => {
+    if (item.currencyBefore) return item.currencyBefore;
+    const stored = item.currency ? String(item.currency).toUpperCase() : '';
+    return ['', 'USD', 'PLN'].includes(stored) ? legacyCurrency(item) : stored;
+  };
+
+  // Suggested currency for a new position, from its symbol suffix and type
+  const SUFFIX_CURRENCY = {
+    PL: 'PLN', WA: 'PLN', US: 'USD', CRYPTO: 'USD',
+    DE: 'EUR', F: 'EUR', MI: 'EUR', PA: 'EUR', AS: 'EUR', MC: 'EUR', BR: 'EUR', LS: 'EUR', VI: 'EUR', HE: 'EUR', IR: 'EUR',
+    UK: 'GBP', L: 'GBP', SW: 'CHF', TO: 'CAD', V: 'CAD', AX: 'AUD', T: 'JPY', ST: 'SEK', OL: 'NOK', CO: 'DKK', PR: 'CZK', HK: 'HKD'
+  };
+  const guessCurrency = (symbol, type) => {
+    if (['Stocks (PL)', 'Stocks (Poland)', 'Cash', 'Crypto'].includes(type)) return 'PLN';
+    const suffix = symbol && symbol.includes('.') ? symbol.split('.').pop().toUpperCase() : '';
+    return SUFFIX_CURRENCY[suffix] || 'USD';
+  };
+
+  const fxRate = (currency) => {
+    const code = (currency || 'PLN').toUpperCase();
+    return fxRates[code] != null ? fxRates[code] : null;
+  };
+  // Amount in PLN; second argument is a position/watchlist item or a currency code
+  const toPLN = (amount, itemOrCurrency) => {
+    const code = typeof itemOrCurrency === 'string' ? itemOrCurrency : getCurrency(itemOrCurrency);
+    const rate = fxRate(code);
+    if (rate == null) console.warn(`⚠️ No exchange rate for ${code} yet`);
+    return (Number(amount) || 0) * (rate == null ? 1 : rate);
+  };
+  const convertCurrency = (amount, from, to) => {
+    if (!from || !to || from === to) return amount;
+    const a = fxRate(from), b = fxRate(to);
+    return a == null || b == null ? amount : amount * a / b;
+  };
+  // "$12.30", "€12.30", "£12.30", "12.30 PLN", "12.30 CHF" (numberText is already formatted)
+  const withCurrency = (numberText, currency) => {
+    const code = (currency || 'PLN').toUpperCase();
+    return CURRENCY_SYMBOLS[code] ? `${CURRENCY_SYMBOLS[code]}${numberText}` : `${numberText} ${code}`;
+  };
+  // Yahoo Finance quote → price in major units (London quotes in pence become pounds) + its currency
+  const MINOR_UNITS = { GBp: ['GBP', 100], GBX: ['GBP', 100], ZAc: ['ZAR', 100], ILA: ['ILS', 100] };
+  const readYahooMeta = (meta) => {
+    if (!meta || !meta.regularMarketPrice) return null;
+    const raw = meta.currency || null;
+    const minor = raw ? MINOR_UNITS[raw] : null;
+    const divisor = minor ? minor[1] : 1;
+    return {
+      price: meta.regularMarketPrice / divisor,
+      prevClose: meta.chartPreviousClose ? meta.chartPreviousClose / divisor : null,
+      currency: minor ? minor[0] : (raw ? raw.toUpperCase() : null)
+    };
+  };
 
   // Sort positions by type order
   const sortPositionsByType = (positionsToSort) => {
@@ -220,30 +310,17 @@ const PortfolioManager = () => {
           bValue = b.currentPrice || 0;
           break;
         case 'totalValue':
-          const aValNative = (a.quantity * a.currentPrice) || 0;
-          const aIsPLNVal = a.currency === 'PLN' || (a.symbol && a.symbol.includes('.PL'));
-          aValue = aIsPLNVal ? aValNative : (aValNative * usdToPlnRate);
-          
-          const bValNative = (b.quantity * b.currentPrice) || 0;
-          const bIsPLNVal = b.currency === 'PLN' || (b.symbol && b.symbol.includes('.PL'));
-          bValue = bIsPLNVal ? bValNative : (bValNative * usdToPlnRate);
+          aValue = toPLN((a.quantity * a.currentPrice) || 0, a);
+          bValue = toPLN((b.quantity * b.currentPrice) || 0, b);
           break;
         case 'portfolioPercent':
           // Calculate total portfolio value in PLN
-          const totalValuePLN = positionsToSort.reduce((sum, p) => {
-            const valueNative = p.quantity * p.currentPrice;
-            const isPLN = p.currency === 'PLN' || (p.symbol && p.symbol.includes('.PL'));
-            return sum + (isPLN ? valueNative : valueNative * usdToPlnRate);
-          }, 0);
+          const totalValuePLN = positionsToSort.reduce((sum, p) => sum + toPLN(p.quantity * p.currentPrice, p), 0);
           // Calculate each position's percentage
-          const aValueNative = a.quantity * a.currentPrice;
-          const aIsPLN = a.currency === 'PLN' || (a.symbol && a.symbol.includes('.PL'));
-          const aValuePLN = aIsPLN ? aValueNative : (aValueNative * usdToPlnRate);
+          const aValuePLN = toPLN(a.quantity * a.currentPrice, a);
           aValue = totalValuePLN > 0 ? (aValuePLN / totalValuePLN * 100) : 0;
           
-          const bValueNative = b.quantity * b.currentPrice;
-          const bIsPLN = b.currency === 'PLN' || (b.symbol && b.symbol.includes('.PL'));
-          const bValuePLN = bIsPLN ? bValueNative : (bValueNative * usdToPlnRate);
+          const bValuePLN = toPLN(b.quantity * b.currentPrice, b);
           bValue = totalValuePLN > 0 ? (bValuePLN / totalValuePLN * 100) : 0;
           break;
         case 'change24h':
@@ -1292,8 +1369,29 @@ Your cloud data now matches localStorage exactly.`;
   const [calendarView, setCalendarView] = useState('list'); // 'list' or 'grid'
   const [currentViewMonth, setCurrentViewMonth] = useState(new Date()); // For grid view navigation
   const [newPosition, setNewPosition] = useState({
-    symbol: '', name: '', type: 'Stocks (Global)', subType: '', tags: [], quantity: '', avgPrice: '', currentPrice: '', totalValue: ''
+    symbol: '', name: '', type: 'Stocks (Global)', subType: '', tags: [], quantity: '', avgPrice: '', currentPrice: '', totalValue: '', currency: ''
   });
+  // Currency of the position being added/edited: chosen, or suggested from symbol and type
+  const formCurrency = newPosition.currency || guessCurrency(newPosition.symbol, newPosition.type);
+  const renderCurrencySelect = (ring) => (
+    <div>
+      <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Currency</label>
+      <select
+        value={formCurrency}
+        onChange={(e) => setNewPosition({ ...newPosition, currency: e.target.value })}
+        className={`w-full px-4 py-2 bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 ${ring} focus:border-transparent`}
+      >
+        {[...new Set([...SUPPORTED_CURRENCIES, formCurrency])].map(c => (
+          <option key={c} value={c}>{c}</option>
+        ))}
+      </select>
+      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+        {newPosition.currency
+          ? 'Enter the prices below in this currency.'
+          : `Suggested from the ${newPosition.symbol ? 'symbol' : 'type'}. Enter the prices below in this currency.`}
+      </p>
+    </div>
+  );
 
   // Generate comprehensive mock data for demo mode
   const generateMockData = () => {
@@ -1456,9 +1554,6 @@ Your cloud data now matches localStorage exactly.`;
     let totalValue24hAgo = 0;
     
     displayPositions.forEach(pos => {
-      // Check if position is in PLN (Polish stocks)
-      const isPLN = pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'));
-      
       // Get 24h price change
       const priceInfo = displayPriceData[pos.symbol];
       const change24h = priceInfo?.change24h || 0;
@@ -1467,17 +1562,10 @@ Your cloud data now matches localStorage exactly.`;
       const currentPrice = pos.currentPrice;
       const price24hAgo = change24h !== 0 ? currentPrice / (1 + change24h / 100) : currentPrice;
       
-      if (isPLN) {
-        // PLN positions - use values directly (already in PLN)
-        totalValue += pos.quantity * currentPrice;
-        totalCost += pos.quantity * pos.avgPrice;
-        totalValue24hAgo += pos.quantity * price24hAgo;
-      } else {
-        // USD positions - convert to PLN
-        totalValue += (pos.quantity * currentPrice) * usdToPlnRate;
-        totalCost += (pos.quantity * pos.avgPrice) * usdToPlnRate;
-        totalValue24hAgo += (pos.quantity * price24hAgo) * usdToPlnRate;
-      }
+      // Convert from the position's own currency to PLN
+      totalValue += toPLN(pos.quantity * currentPrice, pos);
+      totalCost += toPLN(pos.quantity * pos.avgPrice, pos);
+      totalValue24hAgo += toPLN(pos.quantity * price24hAgo, pos);
     });
     
     const totalGainLoss = totalValue - totalCost;
@@ -1498,7 +1586,7 @@ Your cloud data now matches localStorage exactly.`;
   };
 
   // Recalculate metrics whenever positions, demo mode, price data, or exchange rate changes
-  const metrics = useMemo(() => calculateMetrics(), [positions, demoMode, usdToPlnRate, displayPriceData]);
+  const metrics = useMemo(() => calculateMetrics(), [positions, demoMode, fxRates, displayPriceData]);
 
   // Save positions to localStorage whenever they change
   useEffect(() => {
@@ -1567,22 +1655,31 @@ Your cloud data now matches localStorage exactly.`;
     fetchAllPrices();
   }, []);
 
-  // Fetch USD to PLN exchange rate
+  // Fetch exchange rates for all currencies (as PLN per unit)
   const fetchExchangeRate = async () => {
     try {
-      console.log('🔄 Fetching USD/PLN exchange rate...');
+      console.log('🔄 Fetching exchange rates...');
       const response = await fetch('https://api.exchangerate-api.com/v4/latest/USD');
       
       if (response.ok) {
         const data = await response.json();
         if (data.rates && data.rates.PLN) {
-          setUsdToPlnRate(data.rates.PLN);
-          console.log('✅ Exchange rate updated: 1 USD =', data.rates.PLN, 'PLN');
+          // API rates are "units per 1 USD"; 1 unit of X = PLN rate / X rate
+          const rates = {};
+          Object.entries(data.rates).forEach(([code, perUsd]) => {
+            if (perUsd > 0) rates[code] = data.rates.PLN / perUsd;
+          });
+          rates.PLN = 1;
+          const updatedAt = new Date().toISOString();
+          setFxRates(rates);
+          setFxUpdatedAt(updatedAt);
+          try { localStorage.setItem('fx_rates', JSON.stringify({ rates, updatedAt })); } catch (e) {}
+          console.log('✅ Exchange rates updated: 1 USD =', rates.USD.toFixed(4), 'PLN, 1 EUR =', (rates.EUR || 0).toFixed(4), 'PLN');
         }
       }
     } catch (error) {
-      console.error('❌ Error fetching exchange rate:', error);
-      console.log('💡 Using default rate: 1 USD = 4.0 PLN');
+      console.error('❌ Error fetching exchange rates:', error);
+      console.log('💡 Using last known exchange rates');
     }
   };
 
@@ -2036,7 +2133,7 @@ Your cloud data now matches localStorage exactly.`;
       // Format portfolio data for the prompt
       const portfolioData = displayPositions.map(pos => {
         const totalValue = pos.quantity * pos.currentPrice;
-        const totalValuePLN = totalValue * usdToPlnRate;
+        const totalValuePLN = toPLN(totalValue, pos);
         const priceInfo = displayPriceData[pos.symbol];
         const change24h = priceInfo?.change24h || 0;
         
@@ -2046,6 +2143,7 @@ Your cloud data now matches localStorage exactly.`;
           type: pos.type,
           quantity: pos.quantity,
           currentPrice: pos.currentPrice,
+          currency: getCurrency(pos),
           totalValue: totalValue,
           totalValuePLN: totalValuePLN,
           change24h: change24h,
@@ -2054,8 +2152,8 @@ Your cloud data now matches localStorage exactly.`;
       });
       
       // Calculate total portfolio value
-      const totalPortfolioValue = portfolioData.reduce((sum, p) => sum + p.totalValue, 0);
-      const totalPortfolioValuePLN = totalPortfolioValue * usdToPlnRate;
+      const totalPortfolioValuePLN = portfolioData.reduce((sum, p) => sum + p.totalValuePLN, 0);
+      const currenciesUsed = [...new Set(portfolioData.map(p => p.currency))].filter(c => c !== 'PLN');
       
       // Get current date for report
       const today = new Date().toISOString().split('T')[0];
@@ -2063,17 +2161,17 @@ Your cloud data now matches localStorage exactly.`;
       // Format portfolio summary
       const portfolioSummary = `
 PORTFOLIO OVERVIEW (as of ${today}):
-- Total Value: $${totalPortfolioValue.toFixed(2)} (${totalPortfolioValuePLN.toFixed(2)} PLN)
+- Total Value: ${totalPortfolioValuePLN.toFixed(2)} PLN
 - Number of Positions: ${positions.length}
-- Exchange Rate: 1 USD = ${usdToPlnRate} PLN
+- Exchange Rates: ${currenciesUsed.length ? currenciesUsed.map(c => `1 ${c} = ${(fxRate(c) || 0).toFixed(4)} PLN`).join(', ') : 'all positions in PLN'}
 
 POSITIONS:
 ${portfolioData.map(p => `
 - ${p.symbol} (${p.name})
   Type: ${p.type}
   Quantity: ${p.quantity}
-  Current Price: $${p.currentPrice.toFixed(2)}
-  Total Value: $${p.totalValue.toFixed(2)} (${p.totalValuePLN.toFixed(2)} PLN)
+  Current Price: ${withCurrency(p.currentPrice.toFixed(2), p.currency)}
+  Total Value: ${withCurrency(p.totalValue.toFixed(2), p.currency)} (${p.totalValuePLN.toFixed(2)} PLN)
   24h Change: ${p.change24h >= 0 ? '+' : ''}${p.change24h.toFixed(2)}%
   Tags: ${p.tags.length > 0 ? p.tags.join(', ') : 'None'}
 `).join('\n')}
@@ -2453,7 +2551,7 @@ ${portfolioData.map(p => `
       
       if (!isWatchlistItem) {
         const totalValue = position.quantity * position.currentPrice;
-        const totalValuePLN = totalValue * usdToPlnRate;
+        const totalValuePLN = toPLN(totalValue, position);
         const priceInfo = displayPriceData[position.symbol];
         const change24h = priceInfo?.change24h || 0;
         const gainLoss = ((position.currentPrice - position.avgPrice) / position.avgPrice) * 100;
@@ -2578,13 +2676,13 @@ ${portfolioData.map(p => `
       
       if (!isWatchlistItem) {
         analysisPrompt += `- Quantity Owned: ${positionData.quantity}\n`;
-        analysisPrompt += `- Average Purchase Price: $${positionData.avgPrice.toFixed(2)}\n`;
-        analysisPrompt += `- Current Price: $${positionData.currentPrice.toFixed(2)}\n`;
-        analysisPrompt += `- Total Position Value: $${positionData.totalValue.toFixed(2)} (${positionData.totalValuePLN.toFixed(2)} PLN)\n`;
+        analysisPrompt += `- Average Purchase Price: ${withCurrency(positionData.avgPrice.toFixed(2), getCurrency(position))}\n`;
+        analysisPrompt += `- Current Price: ${withCurrency(positionData.currentPrice.toFixed(2), getCurrency(position))}\n`;
+        analysisPrompt += `- Total Position Value: ${withCurrency(positionData.totalValue.toFixed(2), getCurrency(position))} (${positionData.totalValuePLN.toFixed(2)} PLN)\n`;
         analysisPrompt += `- Gain/Loss: ${positionData.gainLossPercent >= 0 ? '+' : ''}${positionData.gainLossPercent.toFixed(2)}%\n`;
         analysisPrompt += `- 24h Price Change: ${positionData.change24h >= 0 ? '+' : ''}${positionData.change24h.toFixed(2)}%\n`;
       } else {
-        analysisPrompt += `- Current Price: $${positionData.currentPrice > 0 ? positionData.currentPrice.toFixed(2) : 'N/A'}\n`;
+        analysisPrompt += `- Current Price: ${positionData.currentPrice > 0 ? withCurrency(positionData.currentPrice.toFixed(2), getCurrency(position)) : 'N/A'}\n`;
         analysisPrompt += `- 24h Change: ${positionData.change24h >= 0 ? '+' : ''}${positionData.change24h.toFixed(2)}%\n`;
       }
       analysisPrompt += `\n`;
@@ -2798,6 +2896,7 @@ ${portfolioData.map(p => `
             if (cryptoData[coinId]) {
               const priceUpdate = {
                 currentPrice: cryptoData[coinId].usd,
+                currency: 'USD',
                 change24h: cryptoData[coinId].usd_24h_change || 0
               };
               
@@ -2837,6 +2936,7 @@ ${portfolioData.map(p => `
                     
                     const priceUpdate = {
                       currentPrice: futuresPrice,
+                      currency: 'USD',
                       change24h: prevClose ? 
                         ((futuresPrice - prevClose) / prevClose * 100) : 0
                     };
@@ -2845,11 +2945,11 @@ ${portfolioData.map(p => `
                     setPriceData(prev => ({ ...prev, [pos.symbol]: priceUpdate }));
                     console.log(`✨ SPOT ${pos.subType} futures price (${futuresSymbol}): $${futuresPrice.toFixed(2)}/oz (${priceUpdate.change24h >= 0 ? '+' : ''}${priceUpdate.change24h.toFixed(2)}%)`);
                     
-                    // Also update the position's current price
+                    // Also update the position's current price (converted if the position isn't kept in USD)
                     setPositions(prevPositions => 
                       prevPositions.map(p => 
                         p.id === pos.id 
-                          ? { ...p, currentPrice: futuresPrice }
+                          ? { ...p, currentPrice: convertCurrency(futuresPrice, 'USD', getCurrency(p)) }
                           : p
                       )
                     );
@@ -2898,6 +2998,7 @@ ${portfolioData.map(p => `
                 
                 const priceUpdate = {
                   currentPrice: priceEUR, // Store EUR price directly
+                  currency: (readYahooMeta(quote) || {}).currency || 'EUR',
                   change24h: prevCloseEUR ? 
                     ((priceEUR - prevCloseEUR) / prevCloseEUR * 100) : 0
                 };
@@ -2941,6 +3042,7 @@ ${portfolioData.map(p => `
                 
                 const priceUpdate = {
                   currentPrice: priceEUR, // Store EUR price directly
+                  currency: (readYahooMeta(quote) || {}).currency || 'EUR',
                   change24h: prevCloseEUR ? 
                     ((priceEUR - prevCloseEUR) / prevCloseEUR * 100) : 0
                 };
@@ -2985,6 +3087,7 @@ ${portfolioData.map(p => `
                 
                 const priceUpdate = {
                   currentPrice: pricePLN, // Store in PLN
+                  currency: 'PLN',
                   change24h: prevClosePLN ? 
                     ((pricePLN - prevClosePLN) / prevClosePLN * 100) : 0
                 };
@@ -3018,11 +3121,13 @@ ${portfolioData.map(p => `
             if (yahooData.chart?.result?.[0]) {
               const quote = yahooData.chart.result[0].meta;
               
-              if (quote?.regularMarketPrice) {
+              const q = readYahooMeta(quote);
+              if (q) {
+                // London quotes can be in pence (GBp): readYahooMeta converts them to pounds
                 const priceUpdate = {
-                  currentPrice: quote.regularMarketPrice,
-                  change24h: quote.chartPreviousClose ? 
-                    ((quote.regularMarketPrice - quote.chartPreviousClose) / quote.chartPreviousClose * 100) : 0
+                  currentPrice: q.price,
+                  currency: q.currency || 'GBP',
+                  change24h: q.prevClose ? ((q.price - q.prevClose) / q.prevClose * 100) : 0
                 };
                 
                 // Update state immediately
@@ -3055,6 +3160,7 @@ ${portfolioData.map(p => `
             if (data.c && data.c > 0) {
               const priceUpdate = {
                 currentPrice: data.c,
+                currency: !exchange || exchange === 'US' ? 'USD' : null,
                 change24h: data.pc ? ((data.c - data.pc) / data.pc * 100) : (data.dp || 0)
               };
               
@@ -3077,18 +3183,30 @@ ${portfolioData.map(p => `
     // Wait for all to complete, then stop loading
     await Promise.all(fetchPromises);
     
-    // Update positions with the fetched prices
+    // Update positions with the fetched prices, respecting currencies:
+    // - quote in the position's currency: use it as is
+    // - position with a chosen currency (fxv): convert the quote into that currency
+    // - older position (currency was never chosen): adopt the instrument's real trading currency;
+    //   it then shows up in the currency review so the average price can be confirmed
     setPositions(prevPositions => 
       prevPositions.map(pos => {
         const newPriceInfo = priceUpdates[pos.symbol];
-        if (newPriceInfo && newPriceInfo.currentPrice) {
-          console.log(`💰 Updating ${pos.symbol} price: ${pos.currentPrice} → ${newPriceInfo.currentPrice}`);
-          return {
-            ...pos,
-            currentPrice: newPriceInfo.currentPrice
-          };
+        if (!(newPriceInfo && newPriceInfo.currentPrice)) return pos;
+        const quoteCcy = newPriceInfo.currency || null;
+        const posCcy = getCurrency(pos);
+        console.log(`💰 Updating ${pos.symbol} price: ${pos.currentPrice} → ${newPriceInfo.currentPrice} ${quoteCcy || '(currency unknown)'}`);
+        if (!quoteCcy || quoteCcy === posCcy) {
+          return { ...pos, currentPrice: newPriceInfo.currentPrice };
         }
-        return pos;
+        if (pos.fxv) {
+          return { ...pos, currentPrice: convertCurrency(newPriceInfo.currentPrice, quoteCcy, posCcy) };
+        }
+        return {
+          ...pos,
+          currentPrice: newPriceInfo.currentPrice,
+          currency: quoteCcy,
+          currencyBefore: pos.currencyBefore || legacyCurrency(pos)
+        };
       })
     );
     
@@ -3112,7 +3230,7 @@ ${portfolioData.map(p => `
         return;
       }
       
-      // Cash/Crypto is stored in PLN directly
+      // Cash/Crypto is stored as one unit worth the total value, in the chosen currency
       const plnValue = parseFloat(newPosition.totalValue);
       
       const position = {
@@ -3124,13 +3242,14 @@ ${portfolioData.map(p => `
         avgPrice: plnValue,
         currentPrice: plnValue,
         totalValue: plnValue,
-        currency: 'PLN'
+        currency: formCurrency,
+        fxv: 2
       };
       
       position.tags = newPosition.tags || [];
       
       setPositions([...positions, position]);
-      setNewPosition({ symbol: '', name: '', type: 'Stocks (Global)', subType: '', tags: [], quantity: '', avgPrice: '', currentPrice: '', totalValue: '' });
+      setNewPosition({ symbol: '', name: '', type: 'Stocks (Global)', subType: '', tags: [], quantity: '', avgPrice: '', currentPrice: '', totalValue: '', currency: '' });
       setShowAddPosition(false);
       return;
     }
@@ -3141,8 +3260,8 @@ ${portfolioData.map(p => `
       let avgPrice = parseFloat(newPosition.avgPrice);
       let currentPrice = parseFloat(newPosition.currentPrice) || avgPrice;
       
-      // Determine currency based on type
-      const currency = newPosition.type === 'Stocks (PL)' ? 'PLN' : 'USD';
+      // Currency chosen in the form (or suggested from symbol and type)
+      const currency = formCurrency;
       
       const position = {
         id: Date.now(),
@@ -3152,7 +3271,8 @@ ${portfolioData.map(p => `
         quantity: parseFloat(newPosition.quantity),
         avgPrice: avgPrice,
         currentPrice: currentPrice,
-        currency: currency
+        currency: currency,
+        fxv: 2
       };
       
       // Add subType for Precious Metals
@@ -3163,7 +3283,7 @@ ${portfolioData.map(p => `
       position.tags = newPosition.tags || [];
       
       setPositions([...positions, position]);
-      setNewPosition({ symbol: '', name: '', type: 'Stocks (Global)', subType: '', tags: [], quantity: '', avgPrice: '', currentPrice: '', totalValue: '' });
+      setNewPosition({ symbol: '', name: '', type: 'Stocks (Global)', subType: '', tags: [], quantity: '', avgPrice: '', currentPrice: '', totalValue: '', currency: '' });
       setShowAddPosition(false);
     }
   };
@@ -3194,7 +3314,8 @@ ${portfolioData.map(p => `
       quantity: pos.quantity ? pos.quantity.toString() : '',
       avgPrice: avgPriceForEdit,
       currentPrice: currentPriceForEdit,
-      totalValue: totalValueForEdit
+      totalValue: totalValueForEdit,
+      currency: getCurrency(pos)
     });
     
     // Scroll to top smoothly
@@ -3221,13 +3342,14 @@ ${portfolioData.map(p => `
               avgPrice: plnValue,
               currentPrice: plnValue,
               totalValue: plnValue,
-              currency: 'PLN'
+              currency: formCurrency,
+              fxv: 2
             }
           : pos
       ));
       setEditingPosition(null);
       setShowEditPosition(false);
-      setNewPosition({ symbol: '', name: '', type: 'Stocks (Global)', subType: '', tags: [], quantity: '', avgPrice: '', currentPrice: '', totalValue: '' });
+      setNewPosition({ symbol: '', name: '', type: 'Stocks (Global)', subType: '', tags: [], quantity: '', avgPrice: '', currentPrice: '', totalValue: '', currency: '' });
       return;
     }
     
@@ -3237,8 +3359,8 @@ ${portfolioData.map(p => `
       let avgPrice = parseFloat(newPosition.avgPrice);
       let currentPrice = parseFloat(newPosition.currentPrice) || avgPrice;
       
-      // Determine currency based on type
-      const currency = newPosition.type === 'Stocks (PL)' ? 'PLN' : 'USD';
+      // Currency chosen in the form
+      const currency = formCurrency;
       
       setPositions(displayPositions.map(pos => 
         pos.id === editingPosition 
@@ -3252,19 +3374,20 @@ ${portfolioData.map(p => `
               quantity: parseFloat(newPosition.quantity),
               avgPrice: avgPrice,
               currentPrice: currentPrice,
-              currency: currency
+              currency: currency,
+              fxv: 2
             }
           : pos
       ));
       setEditingPosition(null);
       setShowEditPosition(false);
-      setNewPosition({ symbol: '', name: '', type: 'Stocks (Global)', subType: '', tags: [], quantity: '', avgPrice: '', currentPrice: '', totalValue: '' });
+      setNewPosition({ symbol: '', name: '', type: 'Stocks (Global)', subType: '', tags: [], quantity: '', avgPrice: '', currentPrice: '', totalValue: '', currency: '' });
     }
   };
 
   const cancelEdit = () => {
     setEditingPosition(null);
-    setNewPosition({ symbol: '', name: '', type: 'Stocks (Global)', subType: '', tags: '', quantity: '', avgPrice: '', currentPrice: '', totalValue: '' });
+    setNewPosition({ symbol: '', name: '', type: 'Stocks (Global)', subType: '', tags: '', quantity: '', avgPrice: '', currentPrice: '', totalValue: '', currency: '' });
   };
 
   const deletePosition = (id) => {
@@ -3520,6 +3643,7 @@ ${portfolioData.map(p => `
             if (data[coinId]) {
               const priceUpdate = {
                 currentPrice: data[coinId].usd,
+                currency: 'USD',
                 change24h: data[coinId].usd_24h_change || 0
               };
               priceUpdates[item.symbol] = priceUpdate;
@@ -3540,6 +3664,7 @@ ${portfolioData.map(p => `
                 const prevCloseEUR = quote.chartPreviousClose;
                 const priceUpdate = {
                   currentPrice: priceEUR,
+                  currency: (readYahooMeta(quote) || {}).currency || 'EUR',
                   change24h: prevCloseEUR ? ((priceEUR - prevCloseEUR) / prevCloseEUR * 100) : 0
                 };
                 priceUpdates[item.symbol] = priceUpdate;
@@ -3561,6 +3686,7 @@ ${portfolioData.map(p => `
                 const prevClosePLN = quote.chartPreviousClose;
                 const priceUpdate = {
                   currentPrice: pricePLN,
+                  currency: 'PLN',
                   change24h: prevClosePLN ? ((pricePLN - prevClosePLN) / prevClosePLN * 100) : 0
                 };
                 priceUpdates[item.symbol] = priceUpdate;
@@ -3577,11 +3703,13 @@ ${portfolioData.map(p => `
             const yahooData = await response.json();
             if (yahooData.chart?.result?.[0]) {
               const quote = yahooData.chart.result[0].meta;
-              if (quote?.regularMarketPrice) {
+              const q = readYahooMeta(quote);
+              if (q) {
+                // London quotes can be in pence (GBp): readYahooMeta converts them to pounds
                 const priceUpdate = {
-                  currentPrice: quote.regularMarketPrice,
-                  change24h: quote.chartPreviousClose ? 
-                    ((quote.regularMarketPrice - quote.chartPreviousClose) / quote.chartPreviousClose * 100) : 0
+                  currentPrice: q.price,
+                  currency: q.currency || 'GBP',
+                  change24h: q.prevClose ? ((q.price - q.prevClose) / q.prevClose * 100) : 0
                 };
                 priceUpdates[item.symbol] = priceUpdate;
                 setWatchlistPriceData(prev => ({ ...prev, [item.symbol]: priceUpdate }));
@@ -3604,6 +3732,7 @@ ${portfolioData.map(p => `
             if (data.c && data.c > 0) {
               const priceUpdate = {
                 currentPrice: data.c,
+                currency: 'USD',
                 change24h: data.pc ? ((data.c - data.pc) / data.pc * 100) : (data.dp || 0)
               };
               priceUpdates[item.symbol] = priceUpdate;
@@ -3626,7 +3755,8 @@ ${portfolioData.map(p => `
           return {
             ...item,
             currentPrice: newPriceInfo.currentPrice,
-            change24h: newPriceInfo.change24h
+            change24h: newPriceInfo.change24h,
+            currency: newPriceInfo.currency || item.currency
           };
         }
         return item;
@@ -3856,8 +3986,9 @@ ${portfolioData.map(p => `
           }
           
           // Calculate expected payout in PLN
+          // Dividend amounts are in the stock's own currency
           const estimatedPayoutUSD = (data.nextDividend.amount || 0) * (position.quantity || 0);
-          const estimatedPayoutPLN = estimatedPayoutUSD * usdToPlnRate;
+          const estimatedPayoutPLN = toPLN(estimatedPayoutUSD, position);
           
           // Check if calendar item already exists for this symbol with type "Dividend"
           const existingIndex = updatedCalendarItems.findIndex(item => 
@@ -4052,7 +4183,8 @@ ${portfolioData.map(p => `
           positionSubType: position?.subType || watchlistItem?.subType,
           currentPrice: position?.currentPrice || watchlistItem?.currentPrice,
           quantity: position?.quantity || null,
-          totalValue: position ? position.quantity * position.currentPrice : null
+          totalValue: position ? position.quantity * position.currentPrice : null,
+          valueCurrency: position ? getCurrency(position) : 'USD'
         };
       });
       
@@ -4101,11 +4233,11 @@ ${portfolioData.map(p => `
         averagePrice: pos.averagePrice,
         currentPrice: pos.currentPrice,
         totalValue: pos.quantity * pos.currentPrice,
-        currency: pos.currency,
+        currency: getCurrency(pos),
         change24h: displayPriceData[pos.symbol].change24h,
         change24hPrice: displayPriceData[pos.symbol].change24hPrice || 0,
         tags: pos.tags,
-        isPLN: pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'))
+        isPLN: getCurrency(pos) === 'PLN'
       }));
     
     const topPerformers = [...positionsWithPriceData]
@@ -4127,7 +4259,7 @@ ${portfolioData.map(p => `
       averagePrice: pos.averagePrice,
       currentPrice: pos.currentPrice,
       totalValue: pos.quantity * pos.currentPrice,
-      currency: pos.currency,
+      currency: getCurrency(pos),
       change24h: displayPriceData[pos.symbol]?.change24h || 0
     }));
     
@@ -4200,6 +4332,8 @@ ${portfolioData.map(p => `
       portfolioChange24h: metrics.change24h,
       portfolioChange24hPercent: metrics.change24hPercent,
       usdToPlnRate: usdToPlnRate,
+      fxSummary: [...new Set(displayPositions.map(p => getCurrency(p)))].filter(c => c !== 'PLN')
+        .map(c => `1 ${c} = ${(fxRate(c) || 0).toFixed(4)} PLN`).join(', ') || 'all positions in PLN',
       
       // All Positions with complete data
       positions: displayPositions.map(pos => ({
@@ -4211,10 +4345,8 @@ ${portfolioData.map(p => `
         averagePrice: pos.averagePrice,
         currentPrice: pos.currentPrice,
         totalValue: pos.quantity * pos.currentPrice,
-        totalValuePLN: (pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'))) 
-          ? pos.quantity * pos.currentPrice 
-          : (pos.quantity * pos.currentPrice * usdToPlnRate),
-        currency: pos.currency,
+        totalValuePLN: toPLN(pos.quantity * pos.currentPrice, pos),
+        currency: getCurrency(pos),
         change24h: displayPriceData[pos.symbol]?.change24h || 0,
         change24hPrice: displayPriceData[pos.symbol]?.change24hPrice || 0,
         tags: pos.tags,
@@ -4256,7 +4388,7 @@ ${portfolioData.map(p => `
         change24h: p.change24h,
         currentPrice: p.currentPrice,
         totalValue: p.totalValue,
-        totalValuePLN: p.isPLN ? p.totalValue : p.totalValue * usdToPlnRate
+        totalValuePLN: toPLN(p.totalValue, p.currency)
       })),
       
       // Cockpit - Underperformers
@@ -4267,7 +4399,7 @@ ${portfolioData.map(p => `
         change24h: p.change24h,
         currentPrice: p.currentPrice,
         totalValue: p.totalValue,
-        totalValuePLN: p.isPLN ? p.totalValue : p.totalValue * usdToPlnRate
+        totalValuePLN: toPLN(p.totalValue, p.currency)
       })),
       
       // Precious Metals Breakdown
@@ -4578,7 +4710,7 @@ PORTFOLIO SUMMARY
 ═══════════════════════════════════════════════════════════════
 💰 Total Value: ${context.portfolioValue.toLocaleString('pl-PL', {minimumFractionDigits: 2})} PLN
 📊 24h Change: ${context.portfolioChange24h >= 0 ? '+' : ''}${context.portfolioChange24h.toFixed(2)} PLN (${context.portfolioChange24hPercent >= 0 ? '+' : ''}${context.portfolioChange24hPercent.toFixed(2)}%)
-💱 USD/PLN Rate: ${context.usdToPlnRate.toFixed(4)}
+💱 Exchange Rates: ${context.fxSummary}
 📈 Total Positions: ${context.totalPositions} | Asset Types: ${context.totalAssetTypes}
 
 ${context.cagr ? `PERFORMANCE METRICS:
@@ -5152,13 +5284,13 @@ Remember: You have full access to real-time market data through functions - use 
   const toCsv = (headers, rows) =>
     '\uFEFF' + [headers, ...rows].map(row => row.map(csvCell).join(';')).join('\r\n');
 
-  const isPlnInstrument = (item) => item.currency === 'PLN' || (item.symbol && item.symbol.includes('.PL'));
+  const isPlnInstrument = (item) => getCurrency(item) === 'PLN';
 
   const exportPositionsCsv = () => {
     const headers = ['Symbol', 'Name', 'Type', 'Sub-type', 'Tags', 'Currency', 'Quantity', 'Avg price', 'Current price', '24h change %', 'Value (native)', 'Value (PLN)', 'Gain/Loss (PLN)', 'Return %'];
     const rows = positions.map(pos => {
       const isPLN = isPlnInstrument(pos);
-      const fx = isPLN ? 1 : usdToPlnRate;
+      const fx = fxRate(getCurrency(pos)) ?? 1;
       const qty = Number(pos.quantity) || 0;
       const cur = Number(pos.currentPrice) || 0;
       const avg = Number(pos.avgPrice) || 0;
@@ -5168,7 +5300,7 @@ Remember: You have full access to real-time market data through functions - use 
       const ch = priceData[pos.symbol]?.change24h;
       return [
         pos.symbol || '', pos.name || '', pos.type || '', pos.subType || '',
-        (pos.tags || []).join(', '), pos.currency || (isPLN ? 'PLN' : 'USD'),
+        (pos.tags || []).join(', '), getCurrency(pos),
         String(qty).replace('.', ','), csvNum(avg), csvNum(cur),
         typeof ch === 'number' ? csvNum(ch) : '',
         csvNum(valueNative), csvNum(valueNative * fx), csvNum(gainPLN),
@@ -5340,8 +5472,8 @@ Remember: You have full access to real-time market data through functions - use 
       const valueNative = pos.quantity * pos.currentPrice;
       
       // Convert to PLN for consistent comparison
-      const isPLN = pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'));
-      const valuePLN = isPLN ? valueNative : (valueNative * usdToPlnRate);
+      const isPLN = getCurrency(pos) === 'PLN';
+      const valuePLN = toPLN(valueNative, pos);
       
       // Value 24h ago (positions without 24h data are treated as unchanged)
       const change24h = displayPriceData[pos.symbol]?.change24h;
@@ -5361,7 +5493,7 @@ Remember: You have full access to real-time market data through functions - use 
       ...a,
       change24h: a.prevValue > 0 ? ((a.value - a.prevValue) / a.prevValue) * 100 : 0
     }));
-  }, [displayPositions, displayPriceData, usdToPlnRate]);
+  }, [displayPositions, displayPriceData, fxRates]);
 
   // Precious Metals sub-type allocation
   const preciousMetalsAllocation = React.useMemo(() => {
@@ -5372,8 +5504,8 @@ Remember: You have full access to real-time market data through functions - use 
         const valueNative = pos.quantity * pos.currentPrice;
         
         // Convert to PLN for consistent comparison
-        const isPLN = pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'));
-        const valuePLN = isPLN ? valueNative : (valueNative * usdToPlnRate);
+        const isPLN = getCurrency(pos) === 'PLN';
+        const valuePLN = toPLN(valueNative, pos);
         
         // Value 24h ago (positions without 24h data are treated as unchanged)
         const change24h = displayPriceData[pos.symbol]?.change24h;
@@ -5394,7 +5526,7 @@ Remember: You have full access to real-time market data through functions - use 
         ...a,
         change24h: a.prevValue > 0 ? ((a.value - a.prevValue) / a.prevValue) * 100 : 0
       }));
-  }, [displayPositions, displayPriceData, usdToPlnRate]);
+  }, [displayPositions, displayPriceData, fxRates]);
 
   // IKE/IKZE asset allocation
   const ikeIkzeAllocation = React.useMemo(() => {
@@ -5405,8 +5537,8 @@ Remember: You have full access to real-time market data through functions - use 
         const valueNative = pos.quantity * pos.currentPrice;
         
         // Convert to PLN for consistent comparison
-        const isPLN = pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'));
-        const valuePLN = isPLN ? valueNative : (valueNative * usdToPlnRate);
+        const isPLN = getCurrency(pos) === 'PLN';
+        const valuePLN = toPLN(valueNative, pos);
         
         const existing = acc.find(a => a.name === pos.type);
         if (existing) {
@@ -5416,7 +5548,7 @@ Remember: You have full access to real-time market data through functions - use 
         }
         return acc;
       }, []);
-  }, [displayPositions, usdToPlnRate]);
+  }, [displayPositions, fxRates]);
 
   // ============================================================
   // TAX ESTIMATE ("what would I pay if I sold today")
@@ -5439,8 +5571,8 @@ Remember: You have full access to real-time market data through functions - use 
 
   // Which tax group a position falls in, and what selling it alone today would cost
   const getPositionTax = (pos) => {
-    const isPLN = pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'));
-    const fx = isPLN ? 1 : usdToPlnRate;
+    const isPLN = getCurrency(pos) === 'PLN';
+    const fx = fxRate(getCurrency(pos)) ?? 1;
     const qty = Number(pos.quantity) || 0;
     const valuePLN = qty * (Number(pos.currentPrice) || 0) * fx;
     const costPLN = qty * (Number(pos.avgPrice) || 0) * fx;
@@ -5501,7 +5633,93 @@ Remember: You have full access to real-time market data through functions - use 
       losses
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [displayPositions, usdToPlnRate]);
+  }, [displayPositions, fxRates]);
+
+  // "1 USD = 3.6512 PLN · 1 EUR = 4.2201 PLN" for the currencies the portfolio holds
+  const currenciesInUse = [...new Set(displayPositions.map(p => getCurrency(p)))].filter(c => c !== 'PLN').sort();
+  const ratesLine = (currenciesInUse.length ? currenciesInUse : ['USD'])
+    .map(c => fxRate(c) != null ? `1 ${c} = ${fxRate(c).toFixed(4)} PLN` : `1 ${c} = ? PLN`)
+    .join(' · ');
+
+  // ---------- One-time currency review ----------
+  // Positions created before currencies could be chosen were valued in USD (or PLN for Polish listings).
+  // When the real trading currency differs, the average price might have been typed in $ (the form asked for $),
+  // so each such position is listed once for the user to confirm or convert.
+  const currencyReview = demoMode ? [] : positions
+    .filter(p => !p.fxv && p.type !== 'Cash' && p.type !== 'Crypto' && currencyBefore(p) !== getCurrency(p))
+    .map(p => ({ pos: p, before: currencyBefore(p), now: getCurrency(p) }));
+
+  const resolveCurrencyReview = (id, convertAvg) => {
+    setPositions(prev => prev.map(p => {
+      if (p.id !== id) return p;
+      const before = currencyBefore(p), now = getCurrency(p);
+      const { currencyBefore: _drop, ...rest } = p;
+      return {
+        ...rest,
+        currency: now,
+        fxv: 2,
+        avgPrice: convertAvg ? convertCurrency(Number(p.avgPrice) || 0, before, now) : p.avgPrice
+      };
+    }));
+  };
+
+  const renderCurrencyReview = () => {
+    if (currencyReview.length === 0) return null;
+    return (
+      <div className="rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 p-4">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 mb-3">
+          <div>
+            <h3 className="text-sm font-semibold text-amber-900 dark:text-amber-200">
+              💱 Please check {currencyReview.length === 1 ? '1 position' : `${currencyReview.length} positions`}: now valued in their real currency
+            </h3>
+            <p className="text-xs text-amber-800 dark:text-amber-300 mt-0.5">
+              These were valued in {currencyReview.every(r => r.before === 'USD') ? 'USD' : 'another currency'} before. The add form used to ask for average prices in $,
+              so tell us which currency you typed the average price in. Current prices update automatically.
+            </p>
+          </div>
+          {currencyReview.length > 1 && (
+            <button
+              onClick={() => currencyReview.forEach(r => resolveCurrencyReview(r.pos.id, false))}
+              className="self-start flex-shrink-0 px-3 py-1 text-xs font-medium rounded bg-white/70 dark:bg-slate-800 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 hover:bg-white"
+            >
+              All are in their new currency
+            </button>
+          )}
+        </div>
+        <div className="space-y-1.5">
+          {currencyReview.map(({ pos, before, now }) => {
+            const avg = Number(pos.avgPrice) || 0;
+            return (
+              <div key={pos.id} className="flex flex-col md:flex-row md:items-center md:justify-between gap-2 rounded-lg bg-white/70 dark:bg-slate-800/70 px-3 py-2">
+                <div className="text-xs text-slate-700 dark:text-slate-300 min-w-0">
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">{pos.symbol || pos.name}</span>
+                  <span className="text-slate-500 dark:text-slate-400"> · {pos.name} · </span>
+                  <span>{before} → <strong>{now}</strong></span>
+                  <span className="text-slate-500 dark:text-slate-400"> · average price {avg.toFixed(2)}</span>
+                </div>
+                <div className="flex flex-wrap gap-2 flex-shrink-0">
+                  <button
+                    onClick={() => resolveCurrencyReview(pos.id, false)}
+                    className="px-2.5 py-1 text-xs font-medium rounded bg-amber-600 text-white hover:bg-amber-700"
+                    title={`Keep ${avg.toFixed(2)} as the average price in ${now}`}
+                  >
+                    It's in {now}
+                  </button>
+                  <button
+                    onClick={() => resolveCurrencyReview(pos.id, true)}
+                    className="px-2.5 py-1 text-xs font-medium rounded border border-amber-400 dark:border-amber-600 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/40"
+                    title={`Convert at today's rate: ${withCurrency(avg.toFixed(2), before)} → ${withCurrency(convertCurrency(avg, before, now).toFixed(2), now)}`}
+                  >
+                    It was in {before}: convert to {withCurrency(convertCurrency(avg, before, now).toFixed(2), now)}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
 
   const formatPLN = (n) => `${Number(n).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/^-/, '−')} PLN`;
 
@@ -5819,8 +6037,8 @@ Remember: You have full access to real-time market data through functions - use 
       
       displayPositions.forEach(pos => {
         const valueNative = pos.quantity * pos.currentPrice;
-        const isPLN = pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'));
-        const valuePLN = isPLN ? valueNative : (valueNative * usdToPlnRate);
+        const isPLN = getCurrency(pos) === 'PLN';
+        const valuePLN = toPLN(valueNative, pos);
         
         // Use symbol as key, or name if no symbol (for Cash/Crypto)
         const key = pos.symbol || pos.name || 'Unknown';
@@ -5967,7 +6185,7 @@ Remember: You have full access to real-time market data through functions - use 
         positionsPieChartInstance.current.destroy();
       }
     };
-  }, [positions, usdToPlnRate, activeTab, showDetailedPositions]);
+  }, [positions, fxRates, activeTab, showDetailedPositions]);
 
   // Positions horizontal bar chart effect
   React.useEffect(() => {
@@ -5986,8 +6204,8 @@ Remember: You have full access to real-time market data through functions - use 
       
       displayPositions.forEach(pos => {
         const valueNative = pos.quantity * pos.currentPrice;
-        const isPLN = pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'));
-        const valuePLN = isPLN ? valueNative : (valueNative * usdToPlnRate);
+        const isPLN = getCurrency(pos) === 'PLN';
+        const valuePLN = toPLN(valueNative, pos);
         
         // Use symbol as key, or name if no symbol (for Cash/Crypto)
         const key = pos.symbol || pos.name || 'Unknown';
@@ -6085,7 +6303,7 @@ Remember: You have full access to real-time market data through functions - use 
         positionsBarChartInstance.current.destroy();
       }
     };
-  }, [positions, usdToPlnRate, activeTab, showDetailedPositions]);
+  }, [positions, fxRates, activeTab, showDetailedPositions]);
 
   // Snapshots bar chart effect
   React.useEffect(() => {
@@ -7187,6 +7405,9 @@ Check console (F12) for details.`);
               <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">Quick overview of your portfolio at a glance</p>
             </div>
 
+            {/* Currency review (one-time, after multi-currency support) */}
+            {renderCurrencyReview()}
+
             {/* Backup reminder */}
             {!demoMode && !backupReminderDismissed && positions.length > 0 && (daysSinceBackup === null || daysSinceBackup > 30) && (
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-200">
@@ -7253,7 +7474,7 @@ Check console (F12) for details.`);
                       </button>
                     )}
                       <div className="text-xs text-blue-700 dark:text-blue-300 mt-2">
-                        Exchange Rate: 1 USD = {usdToPlnRate.toFixed(4)} PLN
+                        {currenciesInUse.length > 1 ? 'Exchange Rates' : 'Exchange Rate'}: {ratesLine}
                       </div>
                     </div>
                   </div>
@@ -7637,8 +7858,8 @@ Check console (F12) for details.`);
                                 <div className="text-[10px] text-slate-600 dark:text-slate-400">{item.dividend.exDividendDate}</div>
                               </div>
                               <div className="text-right">
-                                <div className="text-xs font-bold text-green-600 dark:text-green-400">{(item.estimatedPayout * usdToPlnRate).toFixed(2)} PLN</div>
-                                <div className="text-[9px] text-slate-500 dark:text-slate-400">{item.position?.quantity} × {(item.dividend.amount * usdToPlnRate).toFixed(2)} PLN</div>
+                                <div className="text-xs font-bold text-green-600 dark:text-green-400">{toPLN(item.estimatedPayout, item.position || 'USD').toFixed(2)} PLN</div>
+                                <div className="text-[9px] text-slate-500 dark:text-slate-400">{item.position?.quantity} × {toPLN(item.dividend.amount, item.position || 'USD').toFixed(2)} PLN</div>
                               </div>
                             </div>
                           </div>
@@ -7670,7 +7891,7 @@ Check console (F12) for details.`);
                     ...pos,
                     change24h: displayPriceData[pos.symbol].change24h,
                     valueNative: pos.quantity * pos.currentPrice,
-                    isPLN: pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'))
+                    isPLN: getCurrency(pos) === 'PLN'
                   }))
                   // Group positions with the same symbol into one row with aggregated value
                   .reduce((acc, pos) => {
@@ -7704,7 +7925,7 @@ Check console (F12) for details.`);
                     <p className="text-[10px] text-blue-600 dark:text-blue-400 mb-2 font-medium">💡 Click any position for AI analysis</p>
                     <div className="space-y-2">
                       {positionsWithChange.map((pos, index) => {
-                        const valuePLN = pos.isPLN ? pos.valueNative : pos.valueNative * usdToPlnRate;
+                        const valuePLN = toPLN(pos.valueNative, pos);
                         
                         // Create tooltip content
                         const tooltipContent = [
@@ -7778,7 +7999,7 @@ Check console (F12) for details.`);
                                 </div>
                                 {pos.currentPrice != null && (
                                   <div className="text-xs text-slate-500 dark:text-slate-400">
-                                    {pos.isPLN ? `${Number(pos.currentPrice).toFixed(2)} PLN` : `$${Number(pos.currentPrice).toFixed(2)}`}
+                                    {withCurrency(Number(pos.currentPrice).toFixed(2), getCurrency(pos))}
                                   </div>
                                 )}
                               </div>
@@ -7803,7 +8024,7 @@ Check console (F12) for details.`);
                     ...pos,
                     change24h: displayPriceData[pos.symbol].change24h,
                     valueNative: pos.quantity * pos.currentPrice,
-                    isPLN: pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'))
+                    isPLN: getCurrency(pos) === 'PLN'
                   }))
                   // Group positions with the same symbol into one row with aggregated value
                   .reduce((acc, pos) => {
@@ -7837,7 +8058,7 @@ Check console (F12) for details.`);
                     <p className="text-[10px] text-blue-600 dark:text-blue-400 mb-2 font-medium">💡 Click any position for AI analysis</p>
                     <div className="space-y-2">
                       {positionsWithChange.map((pos, index) => {
-                        const valuePLN = pos.isPLN ? pos.valueNative : pos.valueNative * usdToPlnRate;
+                        const valuePLN = toPLN(pos.valueNative, pos);
                         
                         // Create tooltip content
                         const tooltipContent = [
@@ -7911,7 +8132,7 @@ Check console (F12) for details.`);
                                 </div>
                                 {pos.currentPrice != null && (
                                   <div className="text-xs text-slate-500 dark:text-slate-400">
-                                    {pos.isPLN ? `${Number(pos.currentPrice).toFixed(2)} PLN` : `$${Number(pos.currentPrice).toFixed(2)}`}
+                                    {withCurrency(Number(pos.currentPrice).toFixed(2), getCurrency(pos))}
                                   </div>
                                 )}
                               </div>
@@ -8042,9 +8263,7 @@ Check console (F12) for details.`);
                                   </div>
                                   {item.currentPrice != null && (
                                     <div className="text-xs text-slate-500 dark:text-slate-400">
-                                      {(item.currency === 'PLN' || (item.symbol && item.symbol.includes('.PL')))
-                                        ? `${Number(item.currentPrice).toFixed(2)} PLN`
-                                        : `$${Number(item.currentPrice).toFixed(2)}`}
+                                      {withCurrency(Number(item.currentPrice).toFixed(2), item.currency || getCurrency(item))}
                                     </div>
                                   )}
                                 </div>
@@ -8665,7 +8884,7 @@ Check console (F12) for details.`);
                 <div className={`text-sm font-semibold mt-2 ${metrics.change24hPercent >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
                   {metrics.change24hPercent >= 0 ? '▲' : '▼'} {Math.abs(metrics.change24hPercent).toFixed(2)}% (24h)
                 </div>
-                <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">1 USD = {usdToPlnRate.toFixed(4)} PLN</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">{ratesLine}</div>
               </div>
               <div className="bg-slate-50 dark:bg-slate-800 rounded-xl shadow-sm p-6 border border-slate-200 dark:border-slate-700">
                 <div className="text-slate-600 dark:text-slate-400 text-sm font-medium mb-2">Total Cost</div>
@@ -8998,7 +9217,7 @@ Check console (F12) for details.`);
                     {taxView.okiOverLimit && (
                       <p className="text-amber-700 dark:text-amber-400">⚠️ Your OKI positions are above 100 000 zł. The yearly tax on account value may apply to the part above the limit.</p>
                     )}
-                    <p>💱 Foreign positions use today's USD/PLN rate ({usdToPlnRate.toFixed(4)}) for the purchase cost too. The official calculation uses NBP rates from the day before each purchase and sale, so the real figure can differ.</p>
+                    <p>💱 Foreign positions use today's exchange rates ({ratesLine}) for the purchase cost too. The official calculation uses NBP rates from the day before each purchase and sale, so the real figure can differ.</p>
                     <p>📝 Doesn't include gains or losses you've already realised this year, losses carried over from earlier years, or broker fees. Your broker's annual statement (PIT-8C) is what goes on PIT-38.</p>
                   </div>
                 </div>
@@ -9057,8 +9276,8 @@ Check console (F12) for details.`);
                             const aggregatedBySymbol = {};
                             displayPositions.forEach(pos => {
                               const valueNative = pos.quantity * pos.currentPrice;
-                              const isPLN = pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'));
-                              const valuePLN = isPLN ? valueNative : (valueNative * usdToPlnRate);
+                              const isPLN = getCurrency(pos) === 'PLN';
+                              const valuePLN = toPLN(valueNative, pos);
                               const key = pos.symbol || pos.name || 'Unknown';
                               if (aggregatedBySymbol[key]) {
                                 aggregatedBySymbol[key].value += valuePLN;
@@ -9156,7 +9375,6 @@ Check console (F12) for details.`);
 
         {/* Market Board Tab - condensed price list of all positions + watchlist, grouped by category */}
         {activeTab === 'market' && (() => {
-          const isPlnItem = (it) => it.currency === 'PLN' || (it.symbol && it.symbol.includes('.PL'));
           const hasSymbol = (it) => it.symbol && it.symbol !== '-';
 
           const ownedSymbols = new Set(displayPositions.filter(hasSymbol).map(p => p.symbol));
@@ -9185,8 +9403,8 @@ Check console (F12) for details.`);
 
           displayPositions.forEach(pos => {
             const info = displayPriceData[pos.symbol];
-            const isPLN = isPlnItem(pos);
-            const fx = isPLN ? 1 : usdToPlnRate;
+            const currency = getCurrency(pos);
+            const fx = fxRate(currency) ?? 1;
             const qty = Number(pos.quantity) || 0;
             const price = Number(pos.currentPrice) || 0;
             const avg = Number(pos.avgPrice) || 0;
@@ -9196,7 +9414,7 @@ Check console (F12) for details.`);
               name: pos.name || pos.symbol,
               symbol: hasSymbol(pos) ? pos.symbol : '',
               price: pos.currentPrice,
-              isPLN,
+              currency,
               watchOnly: false,
               isPosition: true,
               tags: pos.tags || [],
@@ -9217,7 +9435,7 @@ Check console (F12) for details.`);
               name: item.name || item.symbol,
               symbol: hasSymbol(item) ? item.symbol : '',
               price: info && info.currentPrice != null ? info.currentPrice : item.currentPrice,
-              isPLN: isPlnItem(item),
+              currency: (info && info.currency) || getCurrency(item),
               watchOnly: !ownedSymbols.has(item.symbol),
               isPosition: false,
               tags: item.tags || [],
@@ -9229,7 +9447,7 @@ Check console (F12) for details.`);
           const esc = (v) => String(v ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
           const fmt2 = (n) => Number(n).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
           const fmtPrice = (row) => (row.price != null && !isNaN(row.price))
-            ? (row.isPLN ? `${fmt2(row.price)} PLN` : `$${fmt2(row.price)}`)
+            ? withCurrency(fmt2(row.price), row.currency)
             : '–';
           const signColor = (n) => n > 0 ? '#4ade80' : n < 0 ? '#f87171' : '#94a3b8';
           const signed = (n, text) => `${n > 0 ? '+' : ''}${text}`;
@@ -9248,9 +9466,9 @@ Check console (F12) for details.`);
             if (row.isPosition) {
               const gain = row.valuePLN - row.costPLN;
               const gainPct = row.costPLN > 0 ? (gain / row.costPLN) * 100 : null;
-              const valueText = row.isPLN
+              const valueText = row.currency === 'PLN'
                 ? `${fmt2(row.valuePLN)} PLN`
-                : `${fmt2(row.valuePLN)} PLN <span style="color:#94a3b8;font-weight:400;">($${fmt2(row.valueNative)})</span>`;
+                : `${fmt2(row.valuePLN)} PLN <span style="color:#94a3b8;font-weight:400;">(${withCurrency(fmt2(row.valueNative), row.currency)})</span>`;
               holding =
                 line('Value', valueText) +
                 line('Total gain/loss',
@@ -9402,9 +9620,7 @@ Check console (F12) for details.`);
                               </span>
                               <span className="text-[11px] text-slate-900 dark:text-slate-50 text-right whitespace-nowrap tabular-nums">
                                 {row.price != null && !isNaN(row.price)
-                                  ? (row.isPLN
-                                      ? `${Number(row.price).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PLN`
-                                      : `$${Number(row.price).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)
+                                  ? withCurrency(Number(row.price).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), row.currency)
                                   : '–'}
                               </span>
                               <span
@@ -9458,6 +9674,7 @@ Check console (F12) for details.`);
         {/* Positions Tab */}
         {activeTab === 'positions' && (
           <div className="space-y-6">
+            {renderCurrencyReview()}
             <div className="flex justify-between items-center">
               <div>
                 <h2 className="text-2xl font-bold text-slate-800 dark:text-slate-100">Holdings</h2>
@@ -9524,8 +9741,10 @@ Check console (F12) for details.`);
                         />
                       </div>
 
+                      {renderCurrencySelect('focus:ring-blue-500')}
+
                       <div>
-                        <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Total Value (PLN) *</label>
+                        <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Total Value ({formCurrency}) *</label>
                         <input
                           type="number"
                           placeholder="0.00"
@@ -9533,7 +9752,6 @@ Check console (F12) for details.`);
                           onChange={(e) => setNewPosition({ ...newPosition, totalValue: e.target.value })}
                           className="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                         />
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Enter value in Polish Zloty (PLN)</p>
                       </div>
 
                       <div>
@@ -9611,9 +9829,11 @@ Check console (F12) for details.`);
                         />
                       </div>
                       
+                      {renderCurrencySelect('focus:ring-blue-500')}
+
                       <div>
                         <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                          Average Price ({newPosition.type === 'Stocks (PL)' ? 'PLN' : '$'}) *
+                          Average Price ({formCurrency}) *
                         </label>
                         <input
                           type="number"
@@ -9622,14 +9842,11 @@ Check console (F12) for details.`);
                           onChange={(e) => setNewPosition({ ...newPosition, avgPrice: e.target.value })}
                           className="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                         />
-                        {newPosition.type === 'Stocks (PL)' && (
-                          <p className="text-xs text-green-600 dark:text-green-400 mt-1">✓ Enter price in PLN (Polish Zloty)</p>
-                        )}
                       </div>
                       
                       <div>
                         <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                          Current Price ({newPosition.type === 'Stocks (PL)' ? 'PLN' : '$'})
+                          Current Price ({formCurrency})
                         </label>
                         <input
                           type="number"
@@ -9638,9 +9855,6 @@ Check console (F12) for details.`);
                           onChange={(e) => setNewPosition({ ...newPosition, currentPrice: e.target.value })}
                           className="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                         />
-                        {newPosition.type === 'Stocks (PL)' && (
-                          <p className="text-xs text-green-600 dark:text-green-400 mt-1">✓ Enter price in PLN (Polish Zloty)</p>
-                        )}
                       </div>
 
                       <div>
@@ -9696,7 +9910,7 @@ Check console (F12) for details.`);
                     onClick={() => {
                       setShowEditPosition(false);
                       setEditingPosition(null);
-                      setNewPosition({ symbol: '', name: '', type: 'Stocks (Global)', subType: '', tags: [], quantity: '', avgPrice: '', currentPrice: '', totalValue: '' });
+                      setNewPosition({ symbol: '', name: '', type: 'Stocks (Global)', subType: '', tags: [], quantity: '', avgPrice: '', currentPrice: '', totalValue: '', currency: '' });
                     }}
                     className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
                   >
@@ -9734,9 +9948,11 @@ Check console (F12) for details.`);
                         />
                       </div>
 
+                      {renderCurrencySelect('focus:ring-amber-500')}
+
                       {/* Total Value for Cash/Crypto */}
                       <div>
-                        <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Total Value (PLN) *</label>
+                        <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Total Value ({formCurrency}) *</label>
                         <input
                           type="number"
                           placeholder="0.00"
@@ -9744,7 +9960,6 @@ Check console (F12) for details.`);
                           onChange={(e) => setNewPosition({ ...newPosition, totalValue: e.target.value })}
                           className="w-full px-4 py-2 bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-transparent"
                         />
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Enter value in PLN</p>
                       </div>
 
                       {/* Tags for Cash/Crypto */}
@@ -9828,10 +10043,12 @@ Check console (F12) for details.`);
                         />
                       </div>
 
+                      {renderCurrencySelect('focus:ring-amber-500')}
+
                       {/* Average Price */}
                       <div>
                         <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                          Avg Price ({newPosition.type === 'Stocks (PL)' ? 'PLN' : '$'}) *
+                          Avg Price ({formCurrency}) *
                         </label>
                         <input
                           type="number"
@@ -9840,15 +10057,12 @@ Check console (F12) for details.`);
                           onChange={(e) => setNewPosition({ ...newPosition, avgPrice: e.target.value })}
                           className="w-full px-4 py-2 bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-transparent"
                         />
-                        {newPosition.type === 'Stocks (PL)' && (
-                          <p className="text-xs text-green-600 dark:text-green-400 mt-1">✓ Enter price in PLN</p>
-                        )}
                       </div>
 
                       {/* Current Price */}
                       <div>
                         <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                          Current Price ({newPosition.type === 'Stocks (PL)' ? 'PLN' : '$'})
+                          Current Price ({formCurrency})
                         </label>
                         <input
                           type="number"
@@ -9857,9 +10071,6 @@ Check console (F12) for details.`);
                           onChange={(e) => setNewPosition({ ...newPosition, currentPrice: e.target.value })}
                           className="w-full px-4 py-2 bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-transparent"
                         />
-                        {newPosition.type === 'Stocks (PL)' && (
-                          <p className="text-xs text-green-600 dark:text-green-400 mt-1">✓ Enter price in PLN</p>
-                        )}
                       </div>
 
                       {/* Tags */}
@@ -9901,7 +10112,7 @@ Check console (F12) for details.`);
                     onClick={() => {
                       setShowEditPosition(false);
                       setEditingPosition(null);
-                      setNewPosition({ symbol: '', name: '', type: 'Stocks (Global)', subType: '', tags: [], quantity: '', avgPrice: '', currentPrice: '', totalValue: '' });
+                      setNewPosition({ symbol: '', name: '', type: 'Stocks (Global)', subType: '', tags: [], quantity: '', avgPrice: '', currentPrice: '', totalValue: '', currency: '' });
                     }}
                     className="px-6 py-2 bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-lg hover:bg-slate-300 dark:hover:bg-slate-600 transition-colors"
                   >
@@ -10061,8 +10272,8 @@ Check console (F12) for details.`);
                       // Calculate total portfolio value for percentage calculations (all in PLN)
                       const totalPortfolioValue = displayPositions.reduce((sum, p) => {
                         const valueNative = p.quantity * p.currentPrice;
-                        const isPLN = p.currency === 'PLN' || (p.symbol && p.symbol.includes('.PL'));
-                        const valuePLN = isPLN ? valueNative : (valueNative * usdToPlnRate);
+                        const isPLN = getCurrency(p) === 'PLN';
+                        const valuePLN = toPLN(valueNative, p);
                         return sum + valuePLN;
                       }, 0);
                       
@@ -10077,8 +10288,8 @@ Check console (F12) for details.`);
                           <td className="px-4 py-4 text-xs text-right">
                             {(() => {
                               // Convert position value to PLN for consistent percentage
-                              const isPLN = pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'));
-                              const valuePLN = isPLN ? totalValue : (totalValue * usdToPlnRate);
+                              const isPLN = getCurrency(pos) === 'PLN';
+                              const valuePLN = toPLN(totalValue, pos);
                               const portfolioPercent = totalPortfolioValue > 0 ? (valuePLN / totalPortfolioValue * 100) : 0;
                               return (
                                 <div className="font-medium text-slate-700 dark:text-slate-300">
@@ -10146,11 +10357,7 @@ Check console (F12) for details.`);
                               <td className="px-6 py-4 text-sm text-slate-900 dark:text-slate-50 text-right">
                                 <div className="flex items-center justify-end gap-1">
                                   {pos.type === 'Cash' || pos.type === 'Crypto' ? '-' : 
-                                    pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL')) ? 
-                                      `${pos.currentPrice.toFixed(2)} PLN` :
-                                    pos.symbol && (pos.symbol.includes('.DE') || pos.symbol.includes('.MI')) ?
-                                      `€${pos.currentPrice.toFixed(2)}` :
-                                      `$${pos.currentPrice.toFixed(2)}`
+                                    withCurrency(pos.currentPrice.toFixed(2), getCurrency(pos))
                                   }
                                   {hasRealPrice && pos.type !== 'Cash' && pos.type !== 'Crypto' && (
                                     <span className="text-xs text-green-600" title="Live price">●</span>
@@ -10159,8 +10366,8 @@ Check console (F12) for details.`);
                               </td>
                               <td className="px-6 py-4 text-sm font-medium text-slate-900 dark:text-slate-50 text-right">
                                 {(() => {
-                                  const isPLN = pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'));
-                                  const valuePLN = isPLN ? totalValue : (totalValue * usdToPlnRate);
+                                  const isPLN = getCurrency(pos) === 'PLN';
+                                  const valuePLN = toPLN(totalValue, pos);
                                   return (
                                     <>
                                       <div>{valuePLN.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PLN</div>
@@ -10217,8 +10424,8 @@ Check console (F12) for details.`);
                   // Calculate total portfolio value (same logic as desktop)
                   const totalPortfolioValue = displayPositions.reduce((sum, p) => {
                     const valueNative = p.quantity * p.currentPrice;
-                    const isPLN = p.currency === 'PLN' || (p.symbol && p.symbol.includes('.PL'));
-                    const valuePLN = isPLN ? valueNative : (valueNative * usdToPlnRate);
+                    const isPLN = getCurrency(p) === 'PLN';
+                    const valuePLN = toPLN(valueNative, p);
                     return sum + valuePLN;
                   }, 0);
                   
@@ -10227,8 +10434,8 @@ Check console (F12) for details.`);
                     const priceInfo = displayPriceData[pos.symbol];
                     const change24h = priceInfo?.change24h || 0;
                     const hasRealPrice = !!priceInfo;
-                    const isPLN = pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'));
-                    const valuePLN = isPLN ? totalValue : (totalValue * usdToPlnRate);
+                    const isPLN = getCurrency(pos) === 'PLN';
+                    const valuePLN = toPLN(totalValue, pos);
                     const percentOfPortfolio = totalPortfolioValue > 0 ? (valuePLN / totalPortfolioValue * 100) : 0;
                     
                     return (
@@ -10310,7 +10517,7 @@ Check console (F12) for details.`);
                             <div>
                               <div className="text-xs text-slate-500 dark:text-slate-400">Current Price</div>
                               <div className="text-sm font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1">
-                                {isPLN ? `${pos.currentPrice.toFixed(2)} PLN` : `$${pos.currentPrice.toFixed(2)}`}
+                                {withCurrency(pos.currentPrice.toFixed(2), getCurrency(pos))}
                                 {hasRealPrice && <span className="text-xs text-green-600">●</span>}
                               </div>
                             </div>
@@ -10321,7 +10528,7 @@ Check console (F12) for details.`);
                             <div>
                               <div className="text-xs text-slate-500 dark:text-slate-400">Avg Price</div>
                               <div className="text-sm font-semibold text-slate-600 dark:text-slate-400">
-                                {isPLN ? `${pos.avgPrice.toFixed(2)} PLN` : `$${pos.avgPrice.toFixed(2)}`}
+                                {withCurrency(pos.avgPrice.toFixed(2), getCurrency(pos))}
                               </div>
                             </div>
                           )}
@@ -10431,7 +10638,7 @@ Check console (F12) for details.`);
                   // Sort by ex-dividend date
                   upcomingDividends.sort((a, b) => a.exDate - b.exDate);
                   
-                  const totalExpected = upcomingDividends.reduce((sum, d) => sum + d.estimatedPayout, 0);
+                  const totalExpected = upcomingDividends.reduce((sum, d) => sum + toPLN(d.estimatedPayout, d.position || 'USD'), 0);
                   
                   return (
                     <>
@@ -10440,7 +10647,7 @@ Check console (F12) for details.`);
                           <div className="bg-gradient-to-r from-green-500 to-green-600 rounded-lg p-4 text-white">
                             <div className="text-sm opacity-90 mb-1">Total Expected (Next 90 Days)</div>
                             <div className="text-3xl font-bold">
-                              ${totalExpected.toFixed(2)} ({(totalExpected * usdToPlnRate).toFixed(2)} PLN)
+                              {totalExpected.toFixed(2)} PLN
                             </div>
                           </div>
                           
@@ -10462,7 +10669,7 @@ Check console (F12) for details.`);
                                 </div>
                                 <div className="text-center px-4">
                                   <div className="text-sm text-slate-600 dark:text-slate-400">Per Share</div>
-                                  <div className="font-semibold text-slate-800 dark:text-slate-100">${item.dividend.amount?.toFixed(4)}</div>
+                                  <div className="font-semibold text-slate-800 dark:text-slate-100">{withCurrency(item.dividend.amount?.toFixed(4), item.position ? getCurrency(item.position) : 'USD')}</div>
                                 </div>
                                 <div className="text-center px-4">
                                   <div className="text-sm text-slate-600 dark:text-slate-400">Shares</div>
@@ -10470,8 +10677,8 @@ Check console (F12) for details.`);
                                 </div>
                                 <div className="text-right">
                                   <div className="text-sm text-slate-600 dark:text-slate-400">Expected</div>
-                                  <div className="font-bold text-green-600 dark:text-green-400">${item.estimatedPayout.toFixed(2)}</div>
-                                  <div className="text-xs text-slate-500 dark:text-slate-400">{(item.estimatedPayout * usdToPlnRate).toFixed(2)} PLN</div>
+                                  <div className="font-bold text-green-600 dark:text-green-400">{withCurrency(item.estimatedPayout.toFixed(2), item.position ? getCurrency(item.position) : 'USD')}</div>
+                                  <div className="text-xs text-slate-500 dark:text-slate-400">{toPLN(item.estimatedPayout, item.position || 'USD').toFixed(2)} PLN</div>
                                 </div>
                               </div>
                             ))}
@@ -10543,7 +10750,7 @@ Check console (F12) for details.`);
                           <td className="px-6 py-4 text-sm text-slate-600 dark:text-slate-400">{pos.name}</td>
                           <td className="px-6 py-4 text-sm text-slate-900 dark:text-slate-50 text-right">{pos.quantity}</td>
                           <td className="px-6 py-4 text-sm text-slate-900 dark:text-slate-50 text-right">
-                            {divData ? `$${divData.annualDividend.toFixed(2)}` : '-'}
+                            {divData ? withCurrency(divData.annualDividend.toFixed(2), getCurrency(pos)) : '-'}
                           </td>
                           <td className="px-6 py-4 text-sm text-right">
                             {divData && divData.dividendYield > 0 ? (
@@ -10555,8 +10762,8 @@ Check console (F12) for details.`);
                           <td className="px-6 py-4 text-sm text-right">
                             {annualIncome > 0 ? (
                               <>
-                                <div className="font-semibold text-slate-900 dark:text-slate-50">${annualIncome.toFixed(2)}</div>
-                                <div className="text-xs text-slate-500 dark:text-slate-400">{(annualIncome * usdToPlnRate).toFixed(2)} PLN</div>
+                                <div className="font-semibold text-slate-900 dark:text-slate-50">{withCurrency(annualIncome.toFixed(2), getCurrency(pos))}</div>
+                                <div className="text-xs text-slate-500 dark:text-slate-400">{toPLN(annualIncome, pos).toFixed(2)} PLN</div>
                               </>
                             ) : '-'}
                           </td>
@@ -10628,7 +10835,7 @@ Check console (F12) for details.`);
                         <div>
                           <div className="text-xs text-slate-500 dark:text-slate-400">Annual Dividend</div>
                           <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-                            {divData ? `$${divData.annualDividend.toFixed(2)}` : '-'}
+                            {divData ? withCurrency(divData.annualDividend.toFixed(2), getCurrency(pos)) : '-'}
                           </div>
                         </div>
                         
@@ -10645,10 +10852,10 @@ Check console (F12) for details.`);
                         <div className="bg-green-50 dark:bg-green-900/20 rounded-lg p-3 border border-green-200 dark:border-green-800">
                           <div className="text-xs text-green-700 dark:text-green-300 mb-1">Annual Income</div>
                           <div className="text-lg font-bold text-green-700 dark:text-green-300">
-                            ${annualIncome.toFixed(2)}
+                            {withCurrency(annualIncome.toFixed(2), getCurrency(pos))}
                           </div>
                           <div className="text-xs text-green-600 dark:text-green-400">
-                            {(annualIncome * usdToPlnRate).toFixed(2)} PLN
+                            {toPLN(annualIncome, pos).toFixed(2)} PLN
                           </div>
                         </div>
                       )}
@@ -10814,12 +11021,7 @@ Check console (F12) for details.`);
                                   <div className="flex items-center justify-end gap-1">
                                     {currentPrice > 0 ? (
                                       <>
-                                        {item.symbol && item.symbol.includes('.PL') ? 
-                                          `${currentPrice.toFixed(2)} PLN` :
-                                        item.symbol && (item.symbol.includes('.DE') || item.symbol.includes('.MI')) ?
-                                          `€${currentPrice.toFixed(2)}` :
-                                          `$${currentPrice.toFixed(2)}`
-                                        }
+                                        {withCurrency(currentPrice.toFixed(2), getCurrency(item))}
                                         {hasRealPrice && (
                                           <span className="text-xs text-green-600">●</span>
                                         )}
@@ -10866,8 +11068,6 @@ Check console (F12) for details.`);
                     const currentPrice = priceInfo?.currentPrice || item.currentPrice || 0;
                     const change24h = priceInfo?.change24h || item.change24h || 0;
                     const hasRealPrice = !!priceInfo;
-                    const isPLN = item.symbol && item.symbol.includes('.PL');
-                    const isEUR = item.symbol && (item.symbol.includes('.DE') || item.symbol.includes('.MI'));
                     
                     return (
                       <div key={item.id} className="bg-white dark:bg-slate-700 rounded-lg shadow-sm border border-slate-200 dark:border-slate-600 p-4">
@@ -10912,9 +11112,7 @@ Check console (F12) for details.`);
                             <div className="text-lg font-bold text-slate-900 dark:text-slate-50 flex items-center gap-1">
                               {currentPrice > 0 ? (
                                 <>
-                                  {isPLN ? `${currentPrice.toFixed(2)} PLN` :
-                                   isEUR ? `€${currentPrice.toFixed(2)}` :
-                                   `$${currentPrice.toFixed(2)}`}
+                                  {withCurrency(currentPrice.toFixed(2), getCurrency(item))}
                                   {hasRealPrice && <span className="text-xs text-green-600">●</span>}
                                 </>
                               ) : (
@@ -11208,10 +11406,10 @@ Check console (F12) for details.`);
                                       {earning.totalValue ? (
                                         <div>
                                           <div className="font-semibold text-slate-800 dark:text-slate-200">
-                                            ${earning.totalValue.toFixed(2)}
+                                            {withCurrency(earning.totalValue.toFixed(2), earning.valueCurrency)}
                                           </div>
                                           <div className="text-xs text-slate-500 dark:text-slate-400">
-                                            {(earning.totalValue * usdToPlnRate).toFixed(2)} PLN
+                                            {toPLN(earning.totalValue, earning.valueCurrency || 'USD').toFixed(2)} PLN
                                           </div>
                                         </div>
                                       ) : (
@@ -11338,10 +11536,10 @@ Check console (F12) for details.`);
                                       {earning.totalValue ? (
                                         <div>
                                           <div className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                                            ${earning.totalValue.toFixed(2)}
+                                            {withCurrency(earning.totalValue.toFixed(2), earning.valueCurrency)}
                                           </div>
                                           <div className="text-xs text-slate-500 dark:text-slate-400">
-                                            {(earning.totalValue * usdToPlnRate).toFixed(2)} PLN
+                                            {toPLN(earning.totalValue, earning.valueCurrency || 'USD').toFixed(2)} PLN
                                           </div>
                                         </div>
                                       ) : (
@@ -11889,7 +12087,7 @@ Check console (F12) for details.`);
                     </span>
                   </div>
                   <div className="text-xs text-blue-700 dark:text-blue-300 mt-2">
-                    As of {new Date().toLocaleDateString('pl-PL')} • Exchange Rate: 1 USD = {usdToPlnRate.toFixed(4)} PLN
+                    As of {new Date().toLocaleDateString('pl-PL')} • {ratesLine}
                   </div>
                 </div>
               </div>
@@ -13295,8 +13493,7 @@ Check console (F12) for details.`);
 
                 const totalAssetValue = assetPositions.reduce((sum, pos) => {
                   const valueNative = pos.quantity * pos.currentPrice;
-                  const isPLN = pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'));
-                  return sum + (isPLN ? valueNative : valueNative * usdToPlnRate);
+                  return sum + toPLN(valueNative, pos);
                 }, 0);
 
                 return (
@@ -13322,8 +13519,8 @@ Check console (F12) for details.`);
                     {/* Position Cards */}
                     {assetPositions.map(pos => {
                       const valueNative = pos.quantity * pos.currentPrice;
-                      const isPLN = pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'));
-                      const valuePLN = isPLN ? valueNative : valueNative * usdToPlnRate;
+                      const isPLN = getCurrency(pos) === 'PLN';
+                      const valuePLN = toPLN(valueNative, pos);
                       const percentOfAsset = (valuePLN / totalAssetValue * 100).toFixed(1);
                       const priceInfo = displayPriceData[pos.symbol];
                       const change24h = priceInfo?.change24h || 0;
@@ -13378,19 +13575,13 @@ Check console (F12) for details.`);
                             <div>
                               <div className="text-xs text-slate-500 dark:text-slate-400">Price</div>
                               <div className="font-medium text-slate-900 dark:text-slate-100">
-                                {isPLN ? 
-                                  `${pos.currentPrice.toFixed(2)} PLN` :
-                                  `$${pos.currentPrice.toFixed(2)}`
-                                }
+                                {withCurrency(pos.currentPrice.toFixed(2), getCurrency(pos))}
                               </div>
                             </div>
                             <div>
                               <div className="text-xs text-slate-500 dark:text-slate-400">Avg Price</div>
                               <div className="font-medium text-slate-900 dark:text-slate-100">
-                                {isPLN ? 
-                                  `${pos.avgPrice.toFixed(2)} PLN` :
-                                  `$${pos.avgPrice.toFixed(2)}`
-                                }
+                                {withCurrency(pos.avgPrice.toFixed(2), getCurrency(pos))}
                               </div>
                             </div>
                           </div>
@@ -13400,7 +13591,7 @@ Check console (F12) for details.`);
                             <div>
                               <span className="text-xs text-slate-500 dark:text-slate-400">Total Gain/Loss: </span>
                               <span className={`font-semibold ${gain >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
-                                {gain >= 0 ? '+' : ''}{gain.toFixed(2)} {isPLN ? 'PLN' : 'USD'} ({gainPercent >= 0 ? '+' : ''}{gainPercent.toFixed(2)}%)
+                                {gain >= 0 ? '+' : ''}{withCurrency(gain.toFixed(2), getCurrency(pos))} ({gainPercent >= 0 ? '+' : ''}{gainPercent.toFixed(2)}%)
                               </span>
                             </div>
                             {change24h !== 0 && (
@@ -13495,8 +13686,7 @@ Check console (F12) for details.`);
 
                 const totalIkeIkzeValue = ikeIkzePositions.reduce((sum, pos) => {
                   const valueNative = pos.quantity * pos.currentPrice;
-                  const isPLN = pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'));
-                  return sum + (isPLN ? valueNative : valueNative * usdToPlnRate);
+                  return sum + toPLN(valueNative, pos);
                 }, 0);
 
                 return (
@@ -13522,8 +13712,8 @@ Check console (F12) for details.`);
                     {/* Position Cards */}
                     {ikeIkzePositions.map(pos => {
                       const valueNative = pos.quantity * pos.currentPrice;
-                      const isPLN = pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'));
-                      const valuePLN = isPLN ? valueNative : valueNative * usdToPlnRate;
+                      const isPLN = getCurrency(pos) === 'PLN';
+                      const valuePLN = toPLN(valueNative, pos);
                       const percentOfAsset = (valuePLN / totalIkeIkzeValue * 100).toFixed(1);
                       const priceInfo = displayPriceData[pos.symbol];
                       const change24h = priceInfo?.change24h || 0;
@@ -13582,19 +13772,13 @@ Check console (F12) for details.`);
                             <div>
                               <div className="text-xs text-slate-500 dark:text-slate-400">Price</div>
                               <div className="font-medium text-slate-900 dark:text-slate-100">
-                                {isPLN ? 
-                                  `${pos.currentPrice.toFixed(2)} PLN` :
-                                  `$${pos.currentPrice.toFixed(2)}`
-                                }
+                                {withCurrency(pos.currentPrice.toFixed(2), getCurrency(pos))}
                               </div>
                             </div>
                             <div>
                               <div className="text-xs text-slate-500 dark:text-slate-400">Avg Price</div>
                               <div className="font-medium text-slate-900 dark:text-slate-100">
-                                {isPLN ? 
-                                  `${pos.avgPrice.toFixed(2)} PLN` :
-                                  `$${pos.avgPrice.toFixed(2)}`
-                                }
+                                {withCurrency(pos.avgPrice.toFixed(2), getCurrency(pos))}
                               </div>
                             </div>
                           </div>
@@ -13603,7 +13787,7 @@ Check console (F12) for details.`);
                             <div>
                               <div className="text-xs text-slate-500 dark:text-slate-400">Gain/Loss</div>
                               <div className={`font-semibold ${gain >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
-                                {gain >= 0 ? '+' : ''}{(isPLN ? gain : gain * usdToPlnRate).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PLN
+                                {gain >= 0 ? '+' : ''}{toPLN(gain, pos).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PLN
                               </div>
                             </div>
                             <div className="text-right">
@@ -13694,8 +13878,7 @@ Check console (F12) for details.`);
 
                 const totalMetalValue = metalPositions.reduce((sum, pos) => {
                   const valueNative = pos.quantity * pos.currentPrice;
-                  const isPLN = pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'));
-                  return sum + (isPLN ? valueNative : valueNative * usdToPlnRate);
+                  return sum + toPLN(valueNative, pos);
                 }, 0);
 
                 return (
@@ -13721,8 +13904,8 @@ Check console (F12) for details.`);
                     {/* Position Cards */}
                     {metalPositions.map(pos => {
                       const valueNative = pos.quantity * pos.currentPrice;
-                      const isPLN = pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'));
-                      const valuePLN = isPLN ? valueNative : valueNative * usdToPlnRate;
+                      const isPLN = getCurrency(pos) === 'PLN';
+                      const valuePLN = toPLN(valueNative, pos);
                       const percentOfMetal = (valuePLN / totalMetalValue * 100).toFixed(1);
                       const priceInfo = displayPriceData[pos.symbol];
                       const change24h = priceInfo?.change24h || 0;
@@ -13775,19 +13958,13 @@ Check console (F12) for details.`);
                             <div>
                               <div className="text-xs text-slate-500 dark:text-slate-400">Price</div>
                               <div className="font-medium text-slate-900 dark:text-slate-100">
-                                {isPLN ? 
-                                  `${pos.currentPrice.toFixed(2)} PLN` :
-                                  `$${pos.currentPrice.toFixed(2)}`
-                                }
+                                {withCurrency(pos.currentPrice.toFixed(2), getCurrency(pos))}
                               </div>
                             </div>
                             <div>
                               <div className="text-xs text-slate-500 dark:text-slate-400">Avg Price</div>
                               <div className="font-medium text-slate-900 dark:text-slate-100">
-                                {isPLN ? 
-                                  `${pos.avgPrice.toFixed(2)} PLN` :
-                                  `$${pos.avgPrice.toFixed(2)}`
-                                }
+                                {withCurrency(pos.avgPrice.toFixed(2), getCurrency(pos))}
                               </div>
                             </div>
                           </div>
@@ -13797,7 +13974,7 @@ Check console (F12) for details.`);
                             <div>
                               <span className="text-xs text-slate-500 dark:text-slate-400">Total Gain/Loss: </span>
                               <span className={`font-semibold ${gain >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
-                                {gain >= 0 ? '+' : ''}{gain.toFixed(2)} {isPLN ? 'PLN' : 'USD'} ({gainPercent >= 0 ? '+' : ''}{gainPercent.toFixed(2)}%)
+                                {gain >= 0 ? '+' : ''}{withCurrency(gain.toFixed(2), getCurrency(pos))} ({gainPercent >= 0 ? '+' : ''}{gainPercent.toFixed(2)}%)
                               </span>
                             </div>
                             {change24h !== 0 && (
@@ -14426,14 +14603,14 @@ Check console (F12) for details.`);
                     <div className="bg-white dark:bg-slate-800 rounded-lg p-4 border border-slate-200 dark:border-slate-700">
                       <div className="text-xs text-slate-500 dark:text-slate-400 mb-1">Annual Dividend</div>
                       <div className="text-2xl font-bold text-green-600 dark:text-green-400">
-                        ${dividendHistoryData.statistics.annualDividend.toFixed(2)}
+                        {withCurrency(dividendHistoryData.statistics.annualDividend.toFixed(2), (dividendHistoryData.positionData ? getCurrency(dividendHistoryData.positionData) : 'USD'))}
                       </div>
                     </div>
                     
                     <div className="bg-white dark:bg-slate-800 rounded-lg p-4 border border-slate-200 dark:border-slate-700">
                       <div className="text-xs text-slate-500 dark:text-slate-400 mb-1">Avg Dividend</div>
                       <div className="text-2xl font-bold text-slate-900 dark:text-slate-100">
-                        ${dividendHistoryData.statistics.avgDividend.toFixed(4)}
+                        {withCurrency(dividendHistoryData.statistics.avgDividend.toFixed(4), (dividendHistoryData.positionData ? getCurrency(dividendHistoryData.positionData) : 'USD'))}
                       </div>
                     </div>
                     
@@ -14493,11 +14670,11 @@ Check console (F12) for details.`);
                             </div>
                             <div className="text-right">
                               <div className="font-semibold text-green-600 dark:text-green-400">
-                                ${div.amount.toFixed(4)}
+                                {withCurrency(div.amount.toFixed(4), (dividendHistoryData.positionData ? getCurrency(dividendHistoryData.positionData) : 'USD'))}
                               </div>
                               {dividendHistoryData.positionData && (
                                 <div className="text-xs text-slate-500 dark:text-slate-400">
-                                  ${(div.amount * dividendHistoryData.positionData.quantity).toFixed(2)} total
+                                  {withCurrency((div.amount * dividendHistoryData.positionData.quantity).toFixed(2), (dividendHistoryData.positionData ? getCurrency(dividendHistoryData.positionData) : 'USD'))} total
                                 </div>
                               )}
                             </div>
@@ -14547,11 +14724,11 @@ Check console (F12) for details.`);
                             </div>
                             <div className="text-right">
                               <div className="font-semibold text-slate-900 dark:text-slate-100">
-                                ${div.amount.toFixed(4)}
+                                {withCurrency(div.amount.toFixed(4), (dividendHistoryData.positionData ? getCurrency(dividendHistoryData.positionData) : 'USD'))}
                               </div>
                               {dividendHistoryData.positionData && (
                                 <div className="text-xs text-slate-500 dark:text-slate-400">
-                                  ${(div.amount * dividendHistoryData.positionData.quantity).toFixed(2)} total
+                                  {withCurrency((div.amount * dividendHistoryData.positionData.quantity).toFixed(2), (dividendHistoryData.positionData ? getCurrency(dividendHistoryData.positionData) : 'USD'))} total
                                 </div>
                               )}
                             </div>
