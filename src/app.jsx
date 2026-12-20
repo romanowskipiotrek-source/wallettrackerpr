@@ -5829,6 +5829,24 @@ Remember: You have full access to real-time market data through functions - use 
     return <span className="text-[11px] text-slate-500 dark:text-slate-400">No gain, no tax</span>;
   };
 
+  // Legend under the My Assets pie charts: fixed two-column grid, click opens the positions list
+  const renderPieLegend = (items, onSelect) => (
+    <div className="grid grid-cols-2 gap-x-6 gap-y-2 mt-4 w-full max-w-[300px]">
+      {items.map(item => (
+        <button
+          key={item.name}
+          type="button"
+          onClick={() => onSelect(item.name)}
+          className="flex items-center gap-2 min-w-0 text-left text-xs text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors"
+          title={`Click to see all ${item.name} positions`}
+        >
+          <span className="w-3 h-3 rounded-sm flex-shrink-0 ring-1 ring-white/70" style={{ backgroundColor: item.color }}></span>
+          <span className="truncate">{item.name}</span>
+        </button>
+      ))}
+    </div>
+  );
+
   const COLORS = {
     'Precious Metals': '#f59e0b',      // Amber/Orange
     'Uranium': '#10b981',               // Emerald/Green
@@ -5909,18 +5927,7 @@ Remember: You have full access to real-time market data through functions - use 
           },
           plugins: {
             legend: {
-              position: 'bottom',
-              labels: {
-                padding: 15,
-                font: {
-                  size: 12
-                }
-              },
-              onClick: (event, legendItem, legend) => {
-                // Handle legend click to show positions
-                const assetType = legendItem.text;
-                setSelectedAssetType(assetType);
-              }
+              display: false // fixed-grid HTML legend is rendered under the chart
             },
             tooltip: {
               callbacks: {
@@ -5983,18 +5990,7 @@ Remember: You have full access to real-time market data through functions - use 
           },
           plugins: {
             legend: {
-              position: 'bottom',
-              labels: {
-                padding: 15,
-                font: {
-                  size: 12
-                }
-              },
-              onClick: (event, legendItem, legend) => {
-                // Handle legend click to show positions
-                const metalType = legendItem.text;
-                setSelectedMetalType(metalType);
-              }
+              display: false // fixed-grid HTML legend is rendered under the chart
             },
             tooltip: {
               callbacks: {
@@ -6057,18 +6053,7 @@ Remember: You have full access to real-time market data through functions - use 
           },
           plugins: {
             legend: {
-              position: 'bottom',
-              labels: {
-                padding: 15,
-                font: {
-                  size: 12
-                }
-              },
-              onClick: (event, legendItem, legend) => {
-                // Handle legend click to show positions
-                const assetType = legendItem.text;
-                setSelectedIkeIkzeAssetType(assetType);
-              }
+              display: false // fixed-grid HTML legend is rendered under the chart
             },
             tooltip: {
               callbacks: {
@@ -8995,10 +8980,11 @@ Check console (F12) for details.`);
               {assetAllocation.length > 0 ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   {/* Pie Chart */}
-                  <div className="flex items-center justify-center">
+                  <div className="flex flex-col items-center justify-center">
                     <div style={{ maxWidth: '300px', maxHeight: '300px' }}>
                       <canvas ref={pieChartRef}></canvas>
                     </div>
+                    {renderPieLegend(assetAllocation.map(a => ({ name: a.name, color: COLORS[a.name] || '#64748b' })), setSelectedAssetType)}
                   </div>
 
                   {/* Legend with values */}
@@ -9051,10 +9037,11 @@ Check console (F12) for details.`);
                 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   {/* Pie Chart */}
-                  <div className="flex items-center justify-center">
+                  <div className="flex flex-col items-center justify-center">
                     <div style={{ maxWidth: '300px', maxHeight: '300px' }}>
                       <canvas ref={pmPieChartRef}></canvas>
                     </div>
+                    {renderPieLegend(preciousMetalsAllocation.map(a => ({ name: a.name, color: PRECIOUS_METALS_COLORS[a.name] || '#f59e0b' })), setSelectedMetalType)}
                   </div>
 
                   {/* Legend with values */}
@@ -9104,10 +9091,11 @@ Check console (F12) for details.`);
                 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   {/* Pie Chart */}
-                  <div className="flex items-center justify-center">
+                  <div className="flex flex-col items-center justify-center">
                     <div style={{ maxWidth: '300px', maxHeight: '300px' }}>
                       <canvas ref={ikePieChartRef}></canvas>
                     </div>
+                    {renderPieLegend(ikeIkzeAllocation.map(a => ({ name: a.name, color: COLORS[a.name] || '#64748b' })), setSelectedIkeIkzeAssetType)}
                   </div>
 
                   {/* Legend with values */}
