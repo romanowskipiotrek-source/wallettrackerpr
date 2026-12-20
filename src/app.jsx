@@ -1157,6 +1157,15 @@ Your cloud data now matches localStorage exactly.`;
     lastUpdated: null
   });
   const [loadingFutures, setLoadingFutures] = useState(false);
+
+  // Market Board "Other" section: market instruments that aren't holdings (Yahoo Finance symbols)
+  const OTHER_INSTRUMENTS = [
+    { symbol: 'DX=F', name: 'US Dollar Index Futures', decimals: 3, note: 'Index level (points), not a currency amount' }
+  ];
+  const [otherQuotes, setOtherQuotes] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('market_other_quotes') || '{}'); } catch (e) { return {}; }
+  });
+  const [loadingOther, setLoadingOther] = useState(false);
   
   // Earnings calendar state
   const [earningsData, setEarningsData] = useState([]);
@@ -3905,6 +3914,51 @@ ${portfolioData.map(p => `
       setLoadingFutures(false);
     }
   };
+
+  const fetchOtherQuotes = async () => {
+    setLoadingOther(true);
+    try {
+      const results = await Promise.all(OTHER_INSTRUMENTS.map(async (inst) => {
+        try {
+          const url = `https://query1.finance.yahoo.com/v8/finance/chart/${inst.symbol}?interval=1m`;
+          const response = await fetch(CORS_PROXY + encodeURIComponent(url));
+          const data = await response.json();
+          const q = readYahooMeta(data.chart?.result?.[0]?.meta);
+          if (!q) throw new Error('no price in response');
+          return [inst.symbol, {
+            price: q.price,
+            change24h: q.prevClose ? ((q.price - q.prevClose) / q.prevClose * 100) : null,
+            updatedAt: new Date().toISOString()
+          }];
+        } catch (err) {
+          console.warn(`⚠️ Could not fetch ${inst.symbol}:`, err.message);
+          return null;
+        }
+      }));
+      const fresh = Object.fromEntries(results.filter(Boolean));
+      if (Object.keys(fresh).length > 0) {
+        setOtherQuotes(prev => {
+          const next = { ...prev, ...fresh };
+          try { localStorage.setItem('market_other_quotes', JSON.stringify(next)); } catch (e) {}
+          return next;
+        });
+        console.log('✅ Market Board "Other" updated:', Object.keys(fresh).join(', '));
+      }
+    } finally {
+      setLoadingOther(false);
+    }
+  };
+
+  // Load the "Other" instruments when the Market Board opens, if the last values are over 10 minutes old
+  React.useEffect(() => {
+    if (activeTab !== 'market') return;
+    const stale = OTHER_INSTRUMENTS.some(inst => {
+      const q = otherQuotes[inst.symbol];
+      return !q || !q.updatedAt || Date.now() - new Date(q.updatedAt).getTime() > 10 * 60 * 1000;
+    });
+    if (stale && !loadingOther) fetchOtherQuotes();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab]);
 
   // Sync Earnings to Calendar
   const syncEarningsToCalendar = (earnings) => {
@@ -9457,7 +9511,7 @@ Check console (F12) for details.`);
           // ---------- Hover tooltip ----------
           const esc = (v) => String(v ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
           const fmt2 = (n) => Number(n).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-          const fmtPrice = (row) => (row.price != null && !isNaN(row.price))
+          const fmtPrice = (row) => row.priceText ? row.priceText : (row.price != null && !isNaN(row.price))
             ? withCurrency(fmt2(row.price), row.currency)
             : '–';
           const signColor = (n) => n > 0 ? '#4ade80' : n < 0 ? '#f87171' : '#94a3b8';
@@ -9466,7 +9520,7 @@ Check console (F12) for details.`);
           const tooltipHtml = (row) => {
             const line = (label, value, color) =>
               `<div style="display:flex;justify-content:space-between;gap:16px;"><span style="color:#94a3b8;">${label}</span><span style="font-variant-numeric:tabular-nums;font-weight:600;${color ? `color:${color};` : ''}">${value}</span></div>`;
-            const tags = row.tags && row.tags.length
+            const tags = row.isOther ? '' : row.tags && row.tags.length
               ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 2px;">${row.tags.map(t => `<span style="padding:1px 7px;border-radius:9999px;background:rgba(59,130,246,.25);color:#bfdbfe;font-size:10px;font-weight:600;">${esc(t)}</span>`).join('')}</div>`
               : `<div style="color:#64748b;font-size:10px;margin:4px 0 2px;">No tags</div>`;
             const change = row.change24h == null
@@ -9499,7 +9553,10 @@ Check console (F12) for details.`);
                 })() +
                 (row.positionCount > 1 ? `<div style="color:#64748b;font-size:10px;margin-top:4px;">Combined from ${row.positionCount} positions</div>` : '');
             } else {
-              holding = `<div style="color:#94a3b8;font-style:italic;margin-top:2px;">👁 Watchlist only · not held</div>`;
+              holding = row.isOther
+                ? `<div style="color:#94a3b8;margin-top:2px;">📈 ${esc(row.note)}</div>` +
+                  (row.updatedAt ? `<div style="color:#64748b;font-size:10px;margin-top:2px;">Updated ${new Date(row.updatedAt).toLocaleString('pl-PL', { dateStyle: 'short', timeStyle: 'short' })}</div>` : '')
+                : `<div style="color:#94a3b8;font-style:italic;margin-top:2px;">👁 Watchlist only · not held</div>`;
             }
 
             return `
@@ -9532,6 +9589,30 @@ Check console (F12) for details.`);
             if (boardTooltipRef.current) boardTooltipRef.current.style.display = 'none';
           };
 
+          // "Other" section: market instruments that aren't holdings (always shown, always last)
+          groups['Other'] = [
+            ...(groups['Other'] || []),
+            ...OTHER_INSTRUMENTS.map(inst => {
+              const q = otherQuotes[inst.symbol];
+              return {
+                key: `o-${inst.symbol}`,
+                name: inst.name,
+                symbol: inst.symbol,
+                price: q ? q.price : null,
+                priceText: q && q.price != null
+                  ? Number(q.price).toLocaleString('pl-PL', { minimumFractionDigits: inst.decimals, maximumFractionDigits: inst.decimals })
+                  : null,
+                change24h: q && typeof q.change24h === 'number' ? q.change24h : null,
+                isOther: true,
+                note: inst.note,
+                updatedAt: q ? q.updatedAt : null,
+                watchOnly: false,
+                isPosition: false,
+                tags: []
+              };
+            })
+          ];
+
           // Order categories like the rest of the app; unknown ones go last
           const categories = Object.keys(groups).sort((a, b) => {
             const ia = assetTypes.indexOf(a), ib = assetTypes.indexOf(b);
@@ -9541,11 +9622,12 @@ Check console (F12) for details.`);
           const gridCols = 'minmax(0, 1fr) 3.25rem 5.25rem 3.5rem';
 
           // Refresh positions, then watchlist (one after the other to keep API bursts small)
-          const refreshingBoard = loadingPrices || loadingWatchlistPrices;
+          const refreshingBoard = loadingPrices || loadingWatchlistPrices || loadingOther;
           const refreshBoardPrices = async () => {
             if (refreshingBoard) return;
             if (displayPositions.length > 0) await fetchAllPrices();
             if (displayWatchlist.length > 0) await fetchWatchlistPrices();
+            await fetchOtherQuotes();
           };
 
           return (
@@ -9560,14 +9642,14 @@ Check console (F12) for details.`);
                 </div>
                 <button
                   onClick={refreshBoardPrices}
-                  disabled={refreshingBoard || (displayPositions.length === 0 && displayWatchlist.length === 0)}
+                  disabled={refreshingBoard}
                   className="flex-shrink-0 flex items-center gap-2 px-3 py-1.5 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
                   title="Refresh prices for positions and watchlist items"
                 >
                   {refreshingBoard ? (
                     <>
                       <span className="animate-spin w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full"></span>
-                      {loadingPrices ? 'Positions…' : 'Watchlist…'}
+                      {loadingPrices ? 'Positions…' : loadingWatchlistPrices ? 'Watchlist…' : 'Other…'}
                     </>
                   ) : (
                     <>🔄 Refresh prices</>
@@ -9630,7 +9712,7 @@ Check console (F12) for details.`);
                                 {row.symbol || '–'}
                               </span>
                               <span className="text-[11px] text-slate-900 dark:text-slate-50 text-right whitespace-nowrap tabular-nums">
-                                {row.price != null && !isNaN(row.price)
+                                {row.priceText ? row.priceText : row.price != null && !isNaN(row.price)
                                   ? withCurrency(Number(row.price).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), row.currency)
                                   : '–'}
                               </span>
