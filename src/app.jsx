@@ -7420,7 +7420,7 @@ Check console (F12) for details.`);
                     : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
-                {tab === 'tracker' ? 'Value Tracker' : tab === 'accounts' ? 'My Accounts' : tab === 'market' ? 'Market Board' : tab}
+                {tab === 'tracker' ? 'Value Tracker' : tab === 'accounts' ? 'My Accounts' : tab === 'market' ? 'Market Board' : tab === 'dashboard' ? 'My Assets' : tab}
               </button>
             ))}
           </div>
@@ -7430,7 +7430,7 @@ Check console (F12) for details.`);
             <div className="flex gap-1 px-2 py-2 min-w-max">
               {[
                 { id: 'cockpit', icon: '🎯', label: 'Cockpit' },
-                { id: 'dashboard', icon: '📊', label: 'Dashboard' },
+                { id: 'dashboard', icon: '📊', label: 'My Assets' },
                 { id: 'market', icon: '🧭', label: 'Market' },
                 { id: 'positions', icon: '💼', label: 'Positions' },
                 { id: 'watchlist', icon: '👁️', label: 'Watchlist' },
@@ -7542,7 +7542,7 @@ Check console (F12) for details.`);
                           }, 150);
                         }}
                         className="block text-left text-xs text-blue-800 dark:text-blue-200 mt-2 hover:underline"
-                        title="Estimated Belka tax if you sold everything today · open the Tax View on the Dashboard"
+                        title="Estimated Belka tax if you sold everything today · open the Tax View in My Assets"
                       >
                         🧾 After tax if sold today: <strong className="tabular-nums">{formatPLN(taxView.netValue)}</strong>
                         <span className="text-blue-700/80 dark:text-blue-300/80"> · tax {taxView.totalTax > 0 ? '−' : ''}{formatPLN(taxView.totalTax)} →</span>
