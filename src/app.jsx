@@ -1015,6 +1015,9 @@ Your cloud data now matches localStorage exactly.`;
   
   // IKE/IKZE asset allocation popup state
   const [selectedIkeIkzeAssetType, setSelectedIkeIkzeAssetType] = useState(null);
+
+  // Tax view: which group is expanded on the Dashboard card
+  const [expandedTaxGroup, setExpandedTaxGroup] = useState(null);
   
   // Custom tooltip ref for Top Performers/Underperformers (using ref to avoid re-renders)
   const customTooltipRef = React.useRef(null);
@@ -5415,6 +5418,122 @@ Remember: You have full access to real-time market data through functions - use 
       }, []);
   }, [displayPositions, usdToPlnRate]);
 
+  // ============================================================
+  // TAX ESTIMATE ("what would I pay if I sold today")
+  // An estimate only: uses today's USD/PLN rate for the purchase cost too,
+  // while the official calculation uses NBP rates from the day before each transaction.
+  // ============================================================
+  const BELKA_RATE = 0.19;
+  const IKZE_PAYOUT_RATE = 0.10;
+  const OKI_EXEMPT_LIMIT = 100000;
+
+  const TAX_BUCKETS = {
+    taxable: { label: 'Taxable · securities', icon: '🧾', note: '19% Belka tax on the combined gain of these positions. Losses reduce the tax.' },
+    crypto: { label: 'Taxable · crypto', icon: '🪙', note: "19%, counted separately from securities: crypto losses can't offset stock gains." },
+    ike: { label: 'IKE', icon: '🛡', note: 'No Belka tax, as long as you keep to the IKE rules (no early withdrawal).' },
+    ikze: { label: 'IKZE', icon: '🛡', note: 'No Belka tax. A 10% flat tax applies to the whole payout when you withdraw.' },
+    oki: { label: 'OKI', icon: '🛡', note: 'No Belka tax up to 100 000 zł average account value (OKI starts 1 Jan 2027). Above that, a small yearly tax on account value applies (about 0.85% for 2027).' },
+    physical: { label: 'Physical metals (SPOT)', icon: '🥇', note: 'Not subject to Belka. Tax-free when sold 6+ months after the end of the purchase month, which is assumed for all SPOT positions.' },
+    cash: { label: 'Cash', icon: '💵', note: 'Not taxed.' }
+  };
+
+  // Which tax group a position falls in, and what selling it alone today would cost
+  const getPositionTax = (pos) => {
+    const isPLN = pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'));
+    const fx = isPLN ? 1 : usdToPlnRate;
+    const qty = Number(pos.quantity) || 0;
+    const valuePLN = qty * (Number(pos.currentPrice) || 0) * fx;
+    const costPLN = qty * (Number(pos.avgPrice) || 0) * fx;
+    const gainPLN = valuePLN - costPLN;
+    const tags = pos.tags || [];
+
+    let bucket;
+    if (pos.type === 'Cash') bucket = 'cash';
+    else if (tags.includes('IKE')) bucket = 'ike';
+    else if (tags.includes('IKZE')) bucket = 'ikze';
+    else if (tags.includes('OKI')) bucket = 'oki';
+    else if (pos.type === 'Precious Metals' && tags.includes('SPOT')) bucket = 'physical';
+    else if (pos.type === 'Crypto') bucket = 'crypto';
+    else bucket = 'taxable';
+
+    const taxed = bucket === 'taxable' || bucket === 'crypto';
+    return {
+      bucket,
+      taxed,
+      valuePLN,
+      costPLN,
+      gainPLN,
+      taxIfSold: taxed ? Math.max(0, gainPLN) * BELKA_RATE : 0,
+      taxOffset: taxed && gainPLN < 0 ? -gainPLN * BELKA_RATE : 0
+    };
+  };
+
+  const taxView = React.useMemo(() => {
+    const groups = {};
+    Object.keys(TAX_BUCKETS).forEach(key => {
+      groups[key] = { key, valuePLN: 0, costPLN: 0, gainPLN: 0, tax: 0, positions: [] };
+    });
+    displayPositions.forEach(pos => {
+      const t = getPositionTax(pos);
+      const g = groups[t.bucket];
+      g.valuePLN += t.valuePLN;
+      g.costPLN += t.costPLN;
+      g.gainPLN += t.gainPLN;
+      g.positions.push({ pos, ...t });
+    });
+    // Gains and losses are netted within each pot; the tax never goes below zero
+    groups.taxable.tax = Math.max(0, groups.taxable.gainPLN) * BELKA_RATE;
+    groups.crypto.tax = Math.max(0, groups.crypto.gainPLN) * BELKA_RATE;
+
+    const totalValue = Object.values(groups).reduce((sum, g) => sum + g.valuePLN, 0);
+    const totalTax = groups.taxable.tax + groups.crypto.tax;
+    const losses = [...groups.taxable.positions, ...groups.crypto.positions]
+      .filter(p => p.gainPLN < 0)
+      .sort((a, b) => a.gainPLN - b.gainPLN);
+
+    return {
+      groups,
+      totalValue,
+      totalTax,
+      netValue: totalValue - totalTax,
+      ikzePayoutTax: groups.ikze.valuePLN * IKZE_PAYOUT_RATE,
+      okiOverLimit: groups.oki.valuePLN > OKI_EXEMPT_LIMIT,
+      losses
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [displayPositions, usdToPlnRate]);
+
+  const formatPLN = (n) => `${Number(n).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/^-/, '−')} PLN`;
+
+  // One-line tax hint for a single position (Positions tab)
+  const renderTaxHint = (pos) => {
+    const t = getPositionTax(pos);
+    if (t.bucket === 'cash') return null;
+    if (!t.taxed) {
+      const b = TAX_BUCKETS[t.bucket];
+      return (
+        <span className="text-[11px] text-emerald-700 dark:text-emerald-400" title={b.note}>
+          {b.icon} {t.bucket === 'physical' ? 'Tax-free (physical metal)' : `No Belka (${b.label})`}
+        </span>
+      );
+    }
+    if (t.gainPLN > 0) {
+      return (
+        <span className="text-[11px] text-slate-500 dark:text-slate-400" title="Estimated 19% Belka tax if you sold only this position today">
+          Tax if sold: <span className="text-red-600 dark:text-red-400 font-medium">−{formatPLN(t.taxIfSold)}</span>
+        </span>
+      );
+    }
+    if (t.gainPLN < 0) {
+      return (
+        <span className="text-[11px] text-slate-500 dark:text-slate-400" title="A loss sold this year reduces Belka tax on gains from the same pot">
+          Loss could offset <span className="text-emerald-700 dark:text-emerald-400 font-medium">{formatPLN(t.taxOffset)}</span> of tax
+        </span>
+      );
+    }
+    return <span className="text-[11px] text-slate-500 dark:text-slate-400">No gain, no tax</span>;
+  };
+
   const COLORS = {
     'Precious Metals': '#f59e0b',      // Amber/Orange
     'Uranium': '#10b981',               // Emerald/Green
@@ -7117,6 +7236,22 @@ Check console (F12) for details.`);
                           {metrics.change24h >= 0 ? '+' : ''}{metrics.change24h.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PLN
                         </span>
                       </div>
+                    {displayPositions.length > 0 && (
+                      <button
+                        onClick={() => {
+                          setActiveTab('dashboard');
+                          setTimeout(() => {
+                            const el = document.getElementById('tax-view');
+                            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                          }, 150);
+                        }}
+                        className="block text-left text-xs text-blue-800 dark:text-blue-200 mt-2 hover:underline"
+                        title="Estimated Belka tax if you sold everything today · open the Tax View on the Dashboard"
+                      >
+                        🧾 After tax if sold today: <strong className="tabular-nums">{formatPLN(taxView.netValue)}</strong>
+                        <span className="text-blue-700/80 dark:text-blue-300/80"> · tax {taxView.totalTax > 0 ? '−' : ''}{formatPLN(taxView.totalTax)} →</span>
+                      </button>
+                    )}
                       <div className="text-xs text-blue-700 dark:text-blue-300 mt-2">
                         Exchange Rate: 1 USD = {usdToPlnRate.toFixed(4)} PLN
                       </div>
@@ -8726,6 +8861,150 @@ Check console (F12) for details.`);
             )}
 
 
+            {/* Tax View (Belka estimate) */}
+            {displayPositions.length > 0 && (() => {
+              const order = ['taxable', 'crypto', 'ike', 'ikze', 'oki', 'physical', 'cash'];
+              const shown = order.filter(k => taxView.groups[k].positions.length > 0);
+              const gainClass = (n) => n > 0 ? 'text-green-600 dark:text-green-400' : n < 0 ? 'text-red-600 dark:text-red-400' : 'text-slate-500 dark:text-slate-400';
+              const signedPLN = (n) => `${n > 0 ? '+' : ''}${formatPLN(n)}`;
+              const cols = 'grid grid-cols-3 sm:grid-cols-[minmax(0,1fr)_8.5rem_8.5rem_7.5rem] gap-x-2 sm:gap-x-3 gap-y-0.5 items-center';
+
+              return (
+                <div id="tax-view" className="bg-slate-50 dark:bg-slate-800 rounded-xl shadow-sm p-4 md:p-6 border border-slate-200 dark:border-slate-700">
+                  <div className="mb-4">
+                    <h3 className="text-lg font-semibold text-slate-800 dark:text-slate-100">🧾 Tax View · if sold today</h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Estimated Belka tax (19%) if you sold everything today. An estimate, not tax advice.
+                    </p>
+                  </div>
+
+                  {/* Summary tiles */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
+                    <div className="bg-white dark:bg-slate-700/60 rounded-lg p-3 border border-slate-200 dark:border-slate-600">
+                      <div className="text-xs text-slate-500 dark:text-slate-400">Portfolio value</div>
+                      <div className="text-xl font-bold text-slate-900 dark:text-slate-50 tabular-nums">{formatPLN(taxView.totalValue)}</div>
+                    </div>
+                    <div className="bg-white dark:bg-slate-700/60 rounded-lg p-3 border border-slate-200 dark:border-slate-600">
+                      <div className="text-xs text-slate-500 dark:text-slate-400">Estimated tax</div>
+                      <div className={`text-xl font-bold tabular-nums ${taxView.totalTax > 0 ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-slate-50'}`}>
+                        {taxView.totalTax > 0 ? '−' : ''}{formatPLN(taxView.totalTax)}
+                      </div>
+                    </div>
+                    <div className="bg-white dark:bg-slate-700/60 rounded-lg p-3 border border-emerald-300 dark:border-emerald-700">
+                      <div className="text-xs text-slate-500 dark:text-slate-400">You'd keep</div>
+                      <div className="text-xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">{formatPLN(taxView.netValue)}</div>
+                    </div>
+                  </div>
+
+                  {/* Groups */}
+                  <div className={`${cols} hidden sm:grid px-3 pb-1 text-[10px] uppercase tracking-wide text-slate-400 dark:text-slate-500`}>
+                    <span>Group</span>
+                    <span className="text-right">Value</span>
+                    <span className="text-right">Gain / loss</span>
+                    <span className="text-right">Tax</span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {shown.map(key => {
+                      const g = taxView.groups[key];
+                      const meta = TAX_BUCKETS[key];
+                      const open = expandedTaxGroup === key;
+                      const taxed = key === 'taxable' || key === 'crypto';
+                      return (
+                        <div key={key} className="bg-white dark:bg-slate-700/50 rounded-lg border border-slate-200 dark:border-slate-600 overflow-hidden">
+                          <button
+                            onClick={() => setExpandedTaxGroup(open ? null : key)}
+                            className={`${cols} w-full text-left px-3 py-2 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors`}
+                          >
+                            <span className="col-span-3 sm:col-span-1 flex items-center gap-2 min-w-0">
+                              <span>{meta.icon}</span>
+                              <span className="text-sm font-semibold text-slate-800 dark:text-slate-100 truncate">{meta.label}</span>
+                              <span className="text-[10px] text-slate-400">{g.positions.length}</span>
+                              <span className="text-slate-400 text-xs ml-auto sm:ml-0">{open ? '▲' : '▼'}</span>
+                            </span>
+                            <span className="text-right text-[11px] sm:text-sm whitespace-nowrap tabular-nums text-slate-900 dark:text-slate-50">
+                              <span className="sm:hidden block text-[10px] text-slate-400">Value</span>
+                              {formatPLN(g.valuePLN)}
+                            </span>
+                            <span className={`text-right text-[11px] sm:text-sm whitespace-nowrap tabular-nums ${gainClass(g.gainPLN)}`}>
+                              <span className="sm:hidden block text-[10px] text-slate-400">Gain / loss</span>
+                              {key === 'cash' ? '–' : signedPLN(g.gainPLN)}
+                            </span>
+                            <span className={`text-right text-[11px] sm:text-sm whitespace-nowrap font-semibold tabular-nums ${g.tax > 0 ? 'text-red-600 dark:text-red-400' : taxed ? 'text-slate-500 dark:text-slate-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                              <span className="sm:hidden block text-[10px] font-normal text-slate-400">Tax</span>
+                              {taxed ? (g.tax > 0 ? `−${formatPLN(g.tax)}` : formatPLN(0)) : 'none'}
+                            </span>
+                          </button>
+
+                          {open && (
+                            <div className="px-3 pb-3 pt-1 border-t border-slate-100 dark:border-slate-600">
+                              <p className="text-xs text-slate-500 dark:text-slate-400 mb-2">{meta.note}</p>
+                              <div className="space-y-0.5">
+                                {[...g.positions].sort((a, b) => b.valuePLN - a.valuePLN).map(p => (
+                                  <div key={p.pos.id} className={`${cols} px-2 py-1 rounded text-[11px] sm:text-xs hover:bg-slate-50 dark:hover:bg-slate-700`}>
+                                    <span className="col-span-3 sm:col-span-1 min-w-0 truncate text-slate-700 dark:text-slate-300">
+                                      <span className="font-medium">{p.pos.symbol && p.pos.symbol !== '-' ? p.pos.symbol : p.pos.name}</span>
+                                      {p.pos.symbol && p.pos.symbol !== '-' && <span className="text-slate-400"> · {p.pos.name}</span>}
+                                    </span>
+                                    <span className="text-right whitespace-nowrap tabular-nums text-slate-700 dark:text-slate-300">{formatPLN(p.valuePLN)}</span>
+                                    <span className={`text-right whitespace-nowrap tabular-nums ${gainClass(p.gainPLN)}`}>{key === 'cash' ? '–' : signedPLN(p.gainPLN)}</span>
+                                    <span className="text-right whitespace-nowrap tabular-nums text-slate-500 dark:text-slate-400">
+                                      {taxed ? (p.taxIfSold > 0 ? `−${formatPLN(p.taxIfSold)}` : '–') : 'none'}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                              {taxed && g.positions.length > 1 && (
+                                <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-2">
+                                  Per-position tax assumes you sell only that position. The group total nets gains against losses.
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Losses that could reduce the tax */}
+                  {taxView.losses.length > 0 && (
+                    <div className="mt-5">
+                      <h4 className="text-sm font-semibold text-slate-800 dark:text-slate-100">📉 Losses that could reduce the tax</h4>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mb-2">
+                        Selling a position at a loss in the same year as your gains lowers the Belka tax on those gains. Crypto losses only offset crypto gains.
+                      </p>
+                      <div className="space-y-1">
+                        {taxView.losses.map(p => (
+                          <div key={p.pos.id} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-3 px-3 py-1.5 rounded bg-white dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 text-xs">
+                            <span className="min-w-0 truncate text-slate-700 dark:text-slate-300">
+                              <span className="font-medium">{p.pos.symbol && p.pos.symbol !== '-' ? p.pos.symbol : p.pos.name}</span>
+                              <span className="text-slate-400"> · {p.bucket === 'crypto' ? 'crypto' : 'securities'}</span>
+                            </span>
+                            <span className="sm:flex-shrink-0 tabular-nums">
+                              <span className="text-red-600 dark:text-red-400">{formatPLN(p.gainPLN)}</span>
+                              <span className="text-slate-400"> → offsets up to </span>
+                              <span className="font-semibold text-emerald-700 dark:text-emerald-400">{formatPLN(p.taxOffset)}</span>
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Notes */}
+                  <div className="mt-5 space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    {taxView.groups.ikze.positions.length > 0 && (
+                      <p>🛡 IKZE: no tax when selling inside the account. Withdrawing today's value would cost about <strong>{formatPLN(taxView.ikzePayoutTax)}</strong> (10% of the payout).</p>
+                    )}
+                    {taxView.okiOverLimit && (
+                      <p className="text-amber-700 dark:text-amber-400">⚠️ Your OKI positions are above 100 000 zł. The yearly tax on account value may apply to the part above the limit.</p>
+                    )}
+                    <p>💱 Foreign positions use today's USD/PLN rate ({usdToPlnRate.toFixed(4)}) for the purchase cost too. The official calculation uses NBP rates from the day before each purchase and sale, so the real figure can differ.</p>
+                    <p>📝 Doesn't include gains or losses you've already realised this year, losses carried over from earlier years, or broker fees. Your broker's annual statement (PIT-8C) is what goes on PIT-38.</p>
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* Detailed Positions - Collapsible Section */}
             {positions.length > 0 && (
               <div className="bg-slate-50 dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
@@ -8898,6 +9177,8 @@ Check console (F12) for details.`);
               dup.valueNative += row.valueNative;
               dup.valuePLN += row.valuePLN;
               dup.costPLN += row.costPLN;
+              dup.taxPLN += row.taxPLN;
+              dup.taxBuckets = [...new Set([...dup.taxBuckets, ...row.taxBuckets])];
               dup.tags = [...new Set([...dup.tags, ...row.tags])];
             }
           };
@@ -8909,6 +9190,7 @@ Check console (F12) for details.`);
             const qty = Number(pos.quantity) || 0;
             const price = Number(pos.currentPrice) || 0;
             const avg = Number(pos.avgPrice) || 0;
+            const tax = getPositionTax(pos);
             addRow(pos.type, {
               key: `p-${pos.id}`,
               name: pos.name || pos.symbol,
@@ -8922,6 +9204,8 @@ Check console (F12) for details.`);
               valueNative: qty * price,
               valuePLN: qty * price * fx,
               costPLN: qty * avg * fx,
+              taxPLN: tax.taxIfSold,
+              taxBuckets: [tax.bucket],
               change24h: info && typeof info.change24h === 'number' ? info.change24h : null
             });
           });
@@ -8972,6 +9256,18 @@ Check console (F12) for details.`);
                 line('Total gain/loss',
                   `${signed(gain, `${fmt2(gain)} PLN`)}${gainPct === null ? '' : ` (${signed(gainPct, `${gainPct.toFixed(2)}%`)})`}`,
                   signColor(gain)) +
+                (() => {
+                  const taxedRow = row.taxBuckets.some(b => b === 'taxable' || b === 'crypto');
+                  if (row.taxBuckets.every(b => b === 'cash')) return '';
+                  if (!taxedRow) {
+                    const labels = row.taxBuckets.map(b => b === 'physical' ? 'physical metal' : TAX_BUCKETS[b].label).join(', ');
+                    return line('Tax if sold now', `none · ${esc(labels)}`, '#4ade80');
+                  }
+                  const mixed = row.taxBuckets.length > 1;
+                  return line('Tax if sold now',
+                    `${row.taxPLN > 0 ? '−' : ''}${fmt2(row.taxPLN)} PLN${mixed ? ' <span style="color:#94a3b8;font-weight:400;">(part sheltered)</span>' : ''}`,
+                    row.taxPLN > 0 ? '#f87171' : '#94a3b8');
+                })() +
                 (row.positionCount > 1 ? `<div style="color:#64748b;font-size:10px;margin-top:4px;">Combined from ${row.positionCount} positions</div>` : '');
             } else {
               holding = `<div style="color:#94a3b8;font-style:italic;margin-top:2px;">👁 Watchlist only · not held</div>`;
@@ -9865,7 +10161,12 @@ Check console (F12) for details.`);
                                 {(() => {
                                   const isPLN = pos.currency === 'PLN' || (pos.symbol && pos.symbol.includes('.PL'));
                                   const valuePLN = isPLN ? totalValue : (totalValue * usdToPlnRate);
-                                  return valuePLN.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' PLN';
+                                  return (
+                                    <>
+                                      <div>{valuePLN.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PLN</div>
+                                      <div className="mt-0.5 font-normal whitespace-nowrap">{renderTaxHint(pos)}</div>
+                                    </>
+                                  );
                                 })()}
                               </td>
                               <td className="px-6 py-4 text-sm text-right">
@@ -10045,6 +10346,9 @@ Check console (F12) for details.`);
                               {valuePLN.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} PLN
                             </span>
                           </div>
+                          {pos.type !== 'Cash' && (
+                            <div className="mt-1 text-right">{renderTaxHint(pos)}</div>
+                          )}
                         </div>
 
                         {/* Action Buttons */}
