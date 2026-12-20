@@ -1388,7 +1388,7 @@ Your cloud data now matches localStorage exactly.`;
       <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
         {newPosition.currency
           ? 'Enter the prices below in this currency.'
-          : `Suggested from the ${newPosition.symbol ? 'symbol' : 'type'}. Enter the prices below in this currency.`}
+          : `Suggested from the ${newPosition.symbol && !['Stocks (PL)', 'Stocks (Poland)', 'Cash', 'Crypto'].includes(newPosition.type) ? 'symbol' : 'type'}. Enter the prices below in this currency.`}
       </p>
     </div>
   );
@@ -3235,7 +3235,8 @@ ${portfolioData.map(p => `
       
       const position = {
         id: Date.now(),
-        symbol: '',
+        // Crypto may have an optional symbol (label only: crypto isn't price-fetched)
+        symbol: newPosition.type === 'Crypto' ? (newPosition.symbol || '').trim().toUpperCase() : '',
         name: newPosition.name,
         type: newPosition.type,
         quantity: 1,
@@ -3334,7 +3335,7 @@ ${portfolioData.map(p => `
         pos.id === editingPosition 
           ? {
               ...pos,
-              symbol: '',
+              symbol: newPosition.type === 'Crypto' ? (newPosition.symbol || '').trim().toUpperCase() : '',
               name: newPosition.name,
               type: newPosition.type,
               tags: newPosition.tags || [],
@@ -9741,6 +9742,22 @@ Check console (F12) for details.`);
                         />
                       </div>
 
+                      {newPosition.type === 'Crypto' && (
+                        <div>
+                          <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+                            Symbol <span className="font-normal text-slate-400">(optional)</span>
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="e.g., BTC, ETH, SOL"
+                            value={newPosition.symbol}
+                            onChange={(e) => setNewPosition({ ...newPosition, symbol: e.target.value.toUpperCase() })}
+                            className="w-full px-4 py-2 bg-slate-50 dark:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                          />
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Shown next to the name. Crypto values aren't updated automatically.</p>
+                        </div>
+                      )}
+
                       {renderCurrencySelect('focus:ring-blue-500')}
 
                       <div>
@@ -9948,6 +9965,22 @@ Check console (F12) for details.`);
                         />
                       </div>
 
+                      {newPosition.type === 'Crypto' && (
+                        <div>
+                          <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+                            Symbol <span className="font-normal text-slate-400">(optional)</span>
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="e.g., BTC, ETH, SOL"
+                            value={newPosition.symbol}
+                            onChange={(e) => setNewPosition({ ...newPosition, symbol: e.target.value.toUpperCase() })}
+                            className="w-full px-4 py-2 bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-transparent"
+                          />
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Shown next to the name. Crypto values aren't updated automatically.</p>
+                        </div>
+                      )}
+
                       {renderCurrencySelect('focus:ring-amber-500')}
 
                       {/* Total Value for Cash/Crypto */}
@@ -10133,12 +10166,13 @@ Check console (F12) for details.`);
                     <p className="text-xs text-blue-700 dark:text-blue-300 mb-1">
                       • <strong>US stocks/ETFs:</strong> AAPL.US, GLD.US, SPY.US (prices in USD 💵)<br/>
                       • <strong>Polish stocks:</strong> PKO.PL, CDR.PL (prices in PLN 🇵🇱)<br/>
-                      • <strong>UK stocks/ETFs:</strong> ISLN.UK, GDXJ.UK, BP.UK<br/>
-                      • <strong>Crypto:</strong> BTC.CRYPTO, ETH.CRYPTO<br/>
-                      • Prices are fetched automatically from CoinGecko (crypto) and Finnhub/Yahoo Finance (stocks/ETFs)
+                      • <strong>UK stocks/ETFs:</strong> ISLN.UK, GDXJ.UK, BP.UK (prices in GBP; pence are converted)<br/>
+                      • <strong>German / Italian listings:</strong> SAP.DE, ENI.MI (prices in EUR)<br/>
+                      • <strong>Crypto:</strong> choose the Crypto type and enter the total value; the symbol (e.g. BTC) is optional and only a label<br/>
+                      • Stock and ETF prices are fetched automatically from Finnhub/Yahoo Finance
                     </p>
                     <p className="text-xs text-green-700 dark:text-green-400 mt-2">
-                      <strong>💰 Currency Note:</strong> Enter Polish stock prices in PLN, US stock prices in USD
+                      <strong>💰 Currency:</strong> pick it in the form (suggested from the symbol) and enter prices in that currency
                     </p>
                     {Object.keys(priceData).length > 0 && (
                       <p className="text-xs text-green-700 dark:text-green-400 mt-2">
@@ -10308,7 +10342,7 @@ Check console (F12) for details.`);
                                   >
                                     {pos.symbol || '-'}
                                   </button>
-                                  {pos.symbol && pos.symbol !== '-' && (
+                                  {pos.symbol && pos.symbol !== '-' && pos.type !== 'Crypto' && (
                                     <button
                                       onClick={() => {
                                         setSelectedStockSymbol(pos.symbol);
@@ -10455,7 +10489,7 @@ Check console (F12) for details.`);
                               ) : (
                                 <span className="text-lg font-bold text-slate-700 dark:text-slate-300">-</span>
                               )}
-                              {pos.symbol && pos.symbol !== '-' && (
+                              {pos.symbol && pos.symbol !== '-' && pos.type !== 'Crypto' && (
                                 <button
                                   onClick={() => {
                                     setSelectedStockSymbol(pos.symbol);
