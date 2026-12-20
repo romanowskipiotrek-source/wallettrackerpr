@@ -1105,6 +1105,8 @@ Your cloud data now matches localStorage exactly.`;
 
   // Tax view: which group is expanded on the Dashboard card
   const [expandedTaxGroup, setExpandedTaxGroup] = useState(null);
+  // Tax View card on My Assets: collapsed by default
+  const [taxViewOpen, setTaxViewOpen] = useState(false);
   
   // Custom tooltip ref for Top Performers/Underperformers (using ref to avoid re-renders)
   const customTooltipRef = React.useRef(null);
@@ -7536,6 +7538,7 @@ Check console (F12) for details.`);
                       <button
                         onClick={() => {
                           setActiveTab('dashboard');
+                          setTaxViewOpen(true);
                           setTimeout(() => {
                             const el = document.getElementById('tax-view');
                             if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -9164,13 +9167,36 @@ Check console (F12) for details.`);
               const cols = 'grid grid-cols-3 sm:grid-cols-[minmax(0,1fr)_8.5rem_8.5rem_7.5rem] gap-x-2 sm:gap-x-3 gap-y-0.5 items-center';
 
               return (
-                <div id="tax-view" className="bg-slate-50 dark:bg-slate-800 rounded-xl shadow-sm p-4 md:p-6 border border-slate-200 dark:border-slate-700">
-                  <div className="mb-4">
-                    <h3 className="text-lg font-semibold text-slate-800 dark:text-slate-100">🧾 Tax View · if sold today</h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Estimated Belka tax (19%) if you sold everything today. An estimate, not tax advice.
-                    </p>
-                  </div>
+                <div id="tax-view" className="bg-slate-50 dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+                  {/* Header (toggles the panel) */}
+                  <button
+                    onClick={() => setTaxViewOpen(!taxViewOpen)}
+                    aria-expanded={taxViewOpen}
+                    className="w-full px-4 md:px-6 py-4 flex items-center justify-between gap-3 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors text-left"
+                  >
+                    <div className="min-w-0">
+                      <h3 className="text-lg font-semibold text-slate-800 dark:text-slate-100">🧾 Tax View · if sold today</h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        {taxViewOpen
+                          ? 'Estimated Belka tax (19%) if you sold everything today. An estimate, not tax advice.'
+                          : <>Estimated tax <span className={`font-semibold tabular-nums ${taxView.totalTax > 0 ? 'text-red-600 dark:text-red-400' : ''}`}>{taxView.totalTax > 0 ? '−' : ''}{formatPLN(taxView.totalTax)}</span> · you'd keep <span className="font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">{formatPLN(taxView.netValue)}</span></>}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      <span className="text-sm text-slate-600 dark:text-slate-400">{taxViewOpen ? 'Hide' : 'Show'}</span>
+                      <svg
+                        className={`w-5 h-5 text-slate-600 dark:text-slate-400 transition-transform ${taxViewOpen ? 'rotate-180' : ''}`}
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                      >
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                      </svg>
+                    </div>
+                  </button>
+
+                  {taxViewOpen && (
+                  <div className="px-4 md:px-6 pb-4 md:pb-6">
 
                   {/* Summary tiles */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
@@ -9295,6 +9321,8 @@ Check console (F12) for details.`);
                     <p>💱 Foreign positions use today's exchange rates ({ratesLine}) for the purchase cost too. The official calculation uses NBP rates from the day before each purchase and sale, so the real figure can differ.</p>
                     <p>📝 Doesn't include gains or losses you've already realised this year, losses carried over from earlier years, or broker fees. Your broker's annual statement (PIT-8C) is what goes on PIT-38.</p>
                   </div>
+                  </div>
+                  )}
                 </div>
               );
             })()}
